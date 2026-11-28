@@ -16,6 +16,27 @@ public class RatingsRowTest {
     private LowfinApp app;private RatingsRow row;
     @Before public void setup() { app=(LowfinApp)RuntimeEnvironment.getApplication();app.settings.edit().clear().putBoolean("animations",false).commit();row=new RatingsRow(app); }
     private int height(int width) { row.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));row.layout(0,0,width,row.getMeasuredHeight());return row.getMeasuredHeight(); }
+    private org.json.JSONObject allScores(){return Json.obj("imdb",8.1,"tomatoes",88,"tomatoesaudience",76,"metacritic",70,"tmdb",7.9,"trakt",82,"letterboxd",3.8,"mdblist",83);}
+    @Test public void provisionalAndNarrowMeasuresCannotPermanentlyInflateDetailOrScreensaverHeight() {
+        for(boolean details:new boolean[]{true,false}) {
+            row=details?RatingsRow.details(app):new RatingsRow(app,true);row.show(app,allScores());int normal=height(Ui.dp(app,800));
+            row.measure(View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));
+            assertEquals("Unconstrained premeasure must not persist a tall rating stack",normal,height(Ui.dp(app,800)));
+            int narrow=height(Ui.dp(app,70));assertTrue(narrow>normal);
+            assertEquals("A wider viewport must release the narrow layout reservation",normal,height(Ui.dp(app,800)));
+            row.clear();assertEquals("Hiding ratings at the same width must keep the corrected spacing",normal,height(Ui.dp(app,800)));
+        }
+    }
+    @Test @Config(sdk=28) public void weightedDetailHeroKeepsActionsNextToThePosterAfterBaselinePremeasure() {
+        android.widget.LinearLayout page=Ui.column(app),hero=Ui.row(app),metadata=Ui.column(app);page.addView(hero);
+        android.widget.FrameLayout poster=new android.widget.FrameLayout(app);hero.addView(poster,new android.widget.LinearLayout.LayoutParams(Ui.dp(app,126),Ui.dp(app,189)));
+        hero.addView(metadata,new android.widget.LinearLayout.LayoutParams(0,-2,1));metadata.addView(Ui.text(app,"Movie metadata",13,Ui.MUTED));
+        row=RatingsRow.details(app);row.show(app,allScores());metadata.addView(row);
+        View actions=new View(app);page.addView(actions,new android.widget.LinearLayout.LayoutParams(-1,Ui.dp(app,38)));
+        int width=Ui.dp(app,960);page.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));page.layout(0,0,width,page.getMeasuredHeight());
+        assertTrue("Ratings must not push actions far below the poster",actions.getTop()<=poster.getHeight()+Ui.dp(app,4));
+        assertTrue("Final ratings should occupy a compact row",row.getMeasuredHeight()<Ui.dp(app,70));
+    }
     @Test @Config(sdk=28,qualifiers="w960dp-h540dp-land-tvdpi") public void olderTvFeatureRatingsFitAllProvidersAndKeepStableGeometry() {singleLineFit();}
     @Test public void featureRatingsRestoreOriginalSizeOnLargerDisplays() {singleLineFit();}
     private void singleLineFit() {

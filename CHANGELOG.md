@@ -2,6 +2,8 @@
 
 ## 1.6.1
 
+- Prevent provisional, zero-width and narrow rating measurements from permanently inflating the detail/screen-saver layout. Measure unconstrained rows at their natural width and retain hidden-rating spacing only for the same final width.
+
 - Keep rapid library Continue Watching navigation on its logical card while rows scroll, recycle or refresh. Gate header focus behind a fresh deliberate Up press, preserve pending targets, consume confirmation during transitions and retain access to headers in empty libraries.
 
 - Replace the library-only started-episodes grid with a Continue Watching tab containing separate Resume and Next Up shelves. Keep library filters, caches, More pages and remembered positions independent of home exclusions and home-row switches.

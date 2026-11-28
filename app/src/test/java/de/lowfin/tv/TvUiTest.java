@@ -1102,6 +1102,8 @@ public class TvUiTest {
     }
     private void assertRatingsSingleRow(RatingsRow row) {
         assertEquals(8,row.getChildCount());
+        int childHeight=0;for(int i=0;i<row.getChildCount();i++)childHeight=Math.max(childHeight,row.getChildAt(i).getMeasuredHeight());
+        assertTrue("Rating reservation must not retain an oversized preliminary measurement",row.getMeasuredHeight()<=childHeight+Ui.dp(app,2));
         for(int i=0;i<row.getChildCount();i++){TextView value=(TextView)row.getChildAt(i);assertEquals(value.getText().toString(),0,value.getTop());assertTrue(value.getRight()<=row.getWidth());assertEquals(1f,value.getScaleX(),0);assertEquals(1f,value.getScaleY(),0);assertEquals(2,value.getLineCount());assertEquals(0,value.getLayout().getEllipsisCount(0));assertEquals(0,value.getLayout().getEllipsisCount(1));assertNull(value.getBackground());}
     }
     @Test public void homeHeadingIsAbsentAndAllDetailScoresFitHd() throws Exception { homeHeadingAndDetailRatings(); }

@@ -17,7 +17,8 @@ final class RatingsRow extends ViewGroup {
     private int binding;
     private boolean episodeRequested;
     private boolean stable;
-    private int retainedHeight;
+    private int retainedHeight,retainedWidth=-1;
+    private final int baselineHeight;
     private LowfinApp reservedApp;
     private boolean allowed(LowfinApp app,String id){return app.ratings!=null&&app.ratings.visible(id);}
     private void visibility(LowfinApp app,TextView chip,String id){chip.setVisibility(allowed(app,id)?VISIBLE:INVISIBLE);}
@@ -80,7 +81,7 @@ final class RatingsRow extends ViewGroup {
     RatingsRow(Context context) { this(context,false); }
     RatingsRow(Context context,boolean compact) {this(context,compact,false);}
     RatingsRow(Context context,boolean compact,boolean dense) {this(context,compact,dense,false);}
-    private RatingsRow(Context context,boolean compact,boolean dense,boolean detail) {super(context);this.compact=compact;this.dense=dense;this.detail=detail;setWillNotDraw(!detail);divider.setColor(0x24ffffff);divider.setStrokeWidth(Ui.dp(context,1));setVisibility(VISIBLE);TextView prototype=chip("imdb","—");prototype.measure(MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED),MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED));retainedHeight=prototype.getMeasuredHeight();}
+    private RatingsRow(Context context,boolean compact,boolean dense,boolean detail) {super(context);this.compact=compact;this.dense=dense;this.detail=detail;setWillNotDraw(!detail);divider.setColor(0x24ffffff);divider.setStrokeWidth(Ui.dp(context,1));setVisibility(VISIBLE);TextView prototype=chip("imdb","—");prototype.measure(MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED),MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED));baselineHeight=prototype.getMeasuredHeight();retainedHeight=baselineHeight;}
     static RatingsRow details(Context context){return new RatingsRow(context,true,false,true);}
     RatingsRow singleLine(){fitLine=true;requestLayout();return this;}
     RatingsRow spread(){spread=true;requestLayout();return this;}
@@ -136,10 +137,14 @@ final class RatingsRow extends ViewGroup {
     static int icon(String id) { switch(id) { case "imdb":return R.drawable.rating_imdb; case "tomatoes":return R.drawable.rating_tomatoes; case "tomatoesaudience":return R.drawable.rating_tomatoesaudience; case "metacritic":return R.drawable.rating_metacritic; case "tmdb":return R.drawable.rating_tmdb; case "trakt":return R.drawable.rating_trakt; case "letterboxd":return R.drawable.rating_letterboxd; case "mdblist":return R.drawable.provider_mdblist; default:return 0; } }
     @Override protected void onMeasure(int widthSpec,int heightSpec) {
         if(fitLine) {measureLine(widthSpec,heightSpec);return;}
+        boolean unbounded=MeasureSpec.getMode(widthSpec)==MeasureSpec.UNSPECIFIED;
         int limit=MeasureSpec.getSize(widthSpec),x=0,y=0,rowHeight=0,gap=gap();
-        for(int i=0;i<getChildCount();i++) { View child=getChildAt(i); child.measure(MeasureSpec.makeMeasureSpec(child.getLayoutParams().width>0?Math.min(limit,child.getLayoutParams().width):limit,child.getLayoutParams().width>0?MeasureSpec.EXACTLY:MeasureSpec.AT_MOST),MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED));
-            if(x>0&&x+child.getMeasuredWidth()>limit) { y+=rowHeight+gap; x=0; rowHeight=0; } x+=child.getMeasuredWidth()+gap; rowHeight=Math.max(rowHeight,child.getMeasuredHeight()); }
-        setMeasuredDimension(resolveSize(limit,widthSpec),resolveSize(retainedHeight=Math.max(retainedHeight,y+rowHeight),heightSpec));
+        for(int i=0;i<getChildCount();i++) { View child=getChildAt(i);int fixed=child.getLayoutParams().width;
+            int childWidth=fixed>0?(unbounded?fixed:Math.min(limit,fixed)):limit;
+            child.measure(MeasureSpec.makeMeasureSpec(childWidth,fixed>0?MeasureSpec.EXACTLY:unbounded?MeasureSpec.UNSPECIFIED:MeasureSpec.AT_MOST),MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED));
+            if(!unbounded&&x>0&&x+child.getMeasuredWidth()>limit) { y+=rowHeight+gap; x=0; rowHeight=0; } x+=child.getMeasuredWidth()+gap; rowHeight=Math.max(rowHeight,child.getMeasuredHeight()); }
+        int width=unbounded?Math.max(0,x-gap):limit;
+        setMeasuredDimension(resolveSize(width,widthSpec),resolveSize(reserveHeight(widthSpec,y+rowHeight),heightSpec));
     }
     private void measureLine(int widthSpec,int heightSpec) {
         int count=getChildCount(),natural=Math.max(0,count-1)*gap();
@@ -155,7 +160,15 @@ final class RatingsRow extends ViewGroup {
             TextView child=(TextView)getChildAt(i);originalSizes.get(child).apply(child,scale);int reserved=child.getLayoutParams().width;
             child.measure(MeasureSpec.makeMeasureSpec(reserved>0?Math.max(1,Math.round(reserved*scale)):0,reserved>0?MeasureSpec.EXACTLY:MeasureSpec.UNSPECIFIED),MeasureSpec.makeMeasureSpec(0,MeasureSpec.UNSPECIFIED));height=Math.max(height,child.getMeasuredHeight());
         }
-        setMeasuredDimension(resolveSize(available,widthSpec),resolveSize(retainedHeight=Math.max(retainedHeight,height),heightSpec));
+        setMeasuredDimension(resolveSize(available,widthSpec),resolveSize(reserveHeight(widthSpec,height),heightSpec));
+    }
+    private int reserveHeight(int widthSpec,int naturalHeight) {
+        int width=MeasureSpec.getSize(widthSpec);
+        // Weighted layouts probe with an unconstrained/zero width before their final
+        // measurement. Those probes must never become a persistent height floor.
+        if(MeasureSpec.getMode(widthSpec)==MeasureSpec.UNSPECIFIED||width<=0)return Math.max(baselineHeight,naturalHeight);
+        if(width!=retainedWidth){retainedWidth=width;retainedHeight=baselineHeight;}
+        retainedHeight=Math.max(retainedHeight,naturalHeight);return retainedHeight;
     }
     private int gap(){return Ui.dp(getContext(),detail?8:dense?3:compact?4:6);}
     @Override protected void onLayout(boolean changed,int left,int top,int right,int bottom) {
