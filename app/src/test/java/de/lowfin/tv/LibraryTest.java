@@ -204,7 +204,7 @@ public class LibraryTest {
         for(String index:new String[]{"library_type_nocase","library_resume","members_item"}) sqlite.execSQL("DROP INDEX "+index);
         sqlite.setVersion(4);old.close();Library upgraded=new Library(RuntimeEnvironment.getApplication(),selected);
         try {
-            assertEquals(8,upgraded.getReadableDatabase().getVersion());assertEquals(1,upgraded.browse("Movie","library",null,0,20).size());assertEquals(123000,Json.position(upgraded.item("film")));
+            assertEquals(9,upgraded.getReadableDatabase().getVersion());assertEquals(1,upgraded.browse("Movie","library",null,0,20).size());assertEquals(123000,Json.position(upgraded.item("film")));
             assertEquals("keep-ratings",upgraded.state("ratings-values-film"));assertEquals("12345",upgraded.state("lastSync"));assertEquals(1,upgraded.genreItems("Horror",0,20).size());assertEquals(0,upgraded.artworkCount());
             upgraded.companionState("film",Json.obj("revision",1,"sequence",1,"resumeVisible",false));assertFalse(upgraded.companionState("film").optBoolean("resumeVisible",true));
         } finally { upgraded.close(); }
@@ -218,7 +218,7 @@ public class LibraryTest {
         for(String index:new String[]{"library_type_nocase","library_resume","members_item","artwork_retry"}) sqlite.execSQL("DROP INDEX "+index);
         sqlite.setVersion(7); old.close();
         Library upgraded=new Library(RuntimeEnvironment.getApplication(),scope);
-        try { assertEquals(8,upgraded.getReadableDatabase().getVersion()); assertEquals("keep-cursor",upgraded.state("cacheCursor")); assertEquals(1,upgraded.browse("Movie","library",null,0,20).size()); assertEquals(1,upgraded.genreItems("Horror",0,20).size()); }
+        try { assertEquals(9,upgraded.getReadableDatabase().getVersion()); assertEquals("keep-cursor",upgraded.state("cacheCursor")); assertEquals(1,upgraded.browse("Movie","library",null,0,20).size()); assertEquals(1,upgraded.genreItems("Horror",0,20).size()); }
         finally { upgraded.close(); }
     }
 }

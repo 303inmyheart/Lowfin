@@ -11,6 +11,7 @@ final class CacheChanges implements AutoCloseable {
     private final LowfinApp app;
     private final CompanionApi companion;
     private final Library library;
+    private final Api deletionApi;
     private final Images images;
     private final CacheNotice notices;
     private final ScheduledExecutorService worker=Executors.newSingleThreadScheduledExecutor();
@@ -22,6 +23,7 @@ final class CacheChanges implements AutoCloseable {
     private boolean channelsChecked;
     private final java.util.concurrent.atomic.AtomicBoolean running=new java.util.concurrent.atomic.AtomicBoolean();
     CacheChanges(LowfinApp app,CompanionApi companion,Images images) { this.app=app; this.companion=companion; library=companion.library; this.images=images;
+        deletionApi=new Api(companion.api.account,companion.api.http.newBuilder().connectTimeout(3,TimeUnit.SECONDS).readTimeout(5,TimeUnit.SECONDS).callTimeout(8,TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build());
         notices=new CacheNotice(()->current()&&app.foreground()&&app.settings.getBoolean("companionUpdateToast",true),count->android.widget.Toast.makeText(app,I18n.quantity(R.plurals.companion_changes_received,count,count),android.widget.Toast.LENGTH_SHORT).show());
         notBefore=android.os.SystemClock.elapsedRealtime()+10000; }
     synchronized void resume() { if(closed||app.clearingCache) return; active=true; if(!running.get()&&(scheduled==null||scheduled.isDone())) schedule(0); }
@@ -46,8 +48,10 @@ final class CacheChanges implements AutoCloseable {
         try {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
             if(!current()) return;
+            if(!app.syncing)collectRemoved();
             if(!PrecacheSetup.enabled(app.settings)||app.syncing) { retry=10; return; }
             if(android.os.SystemClock.elapsedRealtime()<notBefore) { retry=3; return; }
+            if(images!=null&&!library.pruning.garbage(1).isEmpty()) {retry=app.playing?1:0;return;}
             companion.discover();
             if(!companion.incrementalCache()) {
                 if(!channelsChecked) {
@@ -58,11 +62,17 @@ final class CacheChanges implements AutoCloseable {
                 nativeFallback(); retry=60; return;
             }
             String cursor=library.state("cacheCursor");
+            if(!cursor.isEmpty()&&!"1".equals(library.state("cacheDeletionVersion"))&&!library.pruning.pending())library.pruning.begin();
+            if(library.pruning.pending()) {
+                library.pruning.step(deletionApi,app.playing?16:128,this::current);
+                retry=app.playing?1:0;return;
+            }
+
             if(needsBaseline(library)) { full(); retry=10; return; }
-            if(cursor.isEmpty()) { JSONObject head=read(companion,this,null,0); if(!current()||app.syncing) return; library.subscribeCacheChanges(head); android.util.Log.i("LowfinCache","Existing metadata retained; subscribed to plugin changes (history gap)"); app.syncStatus=library.state("cacheStatus"); retry=1; return; }
+            if(cursor.isEmpty()) { JSONObject head=read(companion,this,null,0); if(!current()||app.syncing) return; library.subscribeCacheChanges(head);library.pruning.begin(); android.util.Log.i("LowfinCache","Existing metadata retained; subscribed to plugin changes (history gap)"); app.syncStatus=library.state("cacheStatus"); retry=1; return; }
             JSONObject response=read(companion,this,cursor,library.artworkPending(1).isEmpty()?20:0);
             if(!current()||app.syncing) return;
-            if(response.optBoolean("reset")) { library.subscribeCacheChanges(response);app.diagnostics.record(Diagnostics.Event.CACHE_RESET,0,0,0,0); android.util.Log.i("LowfinCache","Plugin journal reset; existing metadata retained (history gap)"); app.syncStatus=library.state("cacheStatus"); retry=1; return; }
+            if(response.optBoolean("reset")) { library.subscribeCacheChanges(response);library.pruning.begin();app.diagnostics.record(Diagnostics.Event.CACHE_RESET,0,0,0,0); android.util.Log.i("LowfinCache","Plugin journal reset; existing metadata retained (history gap)"); app.syncStatus=library.state("cacheStatus"); retry=1; return; }
             if(images!=null) images.coverTags.invalidate(Json.array(response,"changes"));
             try { library.applyCacheChanges(response); } finally { if(images!=null) images.coverTags.changesApplied(); }
             if(current()&&!cursor.equals(response.optString("cursor"))) notices.changed(Json.array(response,"changes").length());
@@ -80,7 +90,7 @@ final class CacheChanges implements AutoCloseable {
                 android.util.Log.i("LowfinCache","Applied "+Json.array(response,"changes").length()+" changed items");
                 app.diagnostics.record(Diagnostics.Event.CACHE_CHANGES,Json.array(response,"changes").length(),0,0,0);
                 JSONArray changes=Json.array(response,"changes"); for(int i=0;i<changes.length();i++) { JSONObject change=changes.optJSONObject(i); if(change!=null) change.put("item",library.withCompanion(change.getJSONObject("item"))); }
-                java.util.function.Consumer<JSONObject> listener=app.cacheListener; if(current()&&listener!=null) listener.accept(response);
+                java.util.function.Consumer<JSONObject> listener=app.cacheListener; if(current()&&listener!=null) {response.put("cacheScope",companion.api.account.scope());listener.accept(response);}
             }
             retry=response.optBoolean("more")?0:1;
         } catch(Exception error) {
@@ -88,7 +98,21 @@ final class CacheChanges implements AutoCloseable {
             if(current()) { android.util.Log.w("LowfinCache","Incremental cache postponed: "+error.getClass().getSimpleName()); if(error instanceof Api.Failure&&(((Api.Failure)error).status==404||((Api.Failure)error).status==503)) { companion.refreshDiscovery(); } }
         } finally { artworkActive=false; running.set(false); schedule(retry); }
     }
-    static boolean needsBaseline(Library library) { return library.state("lastSync").isEmpty()||!library.hasItems(); }
+    static boolean needsBaseline(Library library) { return library.state("lastSync").isEmpty()||!library.hasItems()&&!"1".equals(library.state("cacheDeletionVersion")); }
+    private void collectRemoved() throws Exception {
+        java.util.List<JSONObject> removed=library.pruning.garbage(app.playing?16:32);if(!current())return;if(removed.isEmpty()){refreshPrunedChannels();return;}
+        if(images==null||app.syncing)return;images.removeCached(removed);if(!current()||app.syncing)return;
+        WatchLater later=new WatchLater(app,companion.api.account);
+        for(JSONObject item:removed){later.set(item,false);library.pruning.collected(item.optString("Id"));}
+        JSONArray ids=new JSONArray();for(JSONObject item:removed)ids.put(item.optString("Id"));
+        java.util.function.Consumer<JSONObject> listener=app.cacheListener;if(listener!=null&&current())listener.accept(Json.obj("removed",ids,"changes",new JSONArray(),"cacheScope",companion.api.account.scope()));
+        library.state("cacheDeletionChannelsDirty","true");refreshPrunedChannels();
+        android.util.Log.i("LowfinCache","Removed "+removed.size()+" obsolete cached items and their artwork");
+    }
+    private void refreshPrunedChannels() throws JSONException {
+        if(!current()||app.playing||library.pruning.pending()||!library.pruning.garbage(1).isEmpty()||!"true".equals(library.state("cacheDeletionChannelsDirty")))return;
+        if(app.channels!=null)app.channels.refresh(null);library.state("cacheDeletionChannelsDirty","");
+    }
     private void nativeFallback() { try { long last=Long.parseLong(library.state("lastSync").isEmpty()?"0":library.state("lastSync")); if(System.currentTimeMillis()-last>app.settings.getInt("cacheHours",24)*3600000L) full(); } catch(Exception ignored) { } }
     private void full() { if(current()&&!app.syncing&&android.os.SystemClock.elapsedRealtime()>=fullNotBefore) { fullNotBefore=android.os.SystemClock.elapsedRealtime()+300000; android.util.Log.i("LowfinCache","Starting full metadata baseline"); app.startForegroundService(new Intent(app,SyncService.class)); } }
     @Override public synchronized void close() { pause(); closed=true; notices.close(); worker.shutdownNow(); }

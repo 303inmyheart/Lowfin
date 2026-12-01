@@ -30,21 +30,24 @@ final class EpisodePreloader implements AutoCloseable {
     private static final Pattern RANGE=Pattern.compile("bytes (\\d+)-(\\d+)/(\\d+)");
     private static final class Job {
         final String from,series;final long began=now();
+        final JSONObject current;final boolean stopAtSeasonEnd;
         volatile boolean cancelled,done,ready;
         volatile long bytes,budget,size,introEnd,headBytes,tailBytes;
         volatile JSONObject next;
         Api api;Future<?> future;
-        Job(String from,String series){this.from=from;this.series=series;}
+        Job(String from,String series,JSONObject current,boolean stop){this.from=from;this.series=series;this.current=current;this.stopAtSeasonEnd=stop;}
     }
     EpisodePreloader(Api api,VideoCache cache,Request request,Events events){this(api,cache,request,events,item->false);}
     EpisodePreloader(Api api,VideoCache cache,Request request,Events events,java.util.function.Predicate<JSONObject> skipIntro){parent=api;this.cache=cache;this.request=request;this.events=events;this.skipIntro=skipIntro;}
-    synchronized void start(String from,String series,int seconds) {
+    synchronized void start(String from,String series,int seconds) {start(from,series,seconds,null,false);}
+    synchronized void start(JSONObject current,int seconds,boolean stop) {start(current.optString("Id"),current.optString("SeriesId"),seconds,current,stop);}
+    private synchronized void start(String from,String series,int seconds,JSONObject current,boolean stop) {
         if(closed||from.isEmpty()||series.isEmpty())return;
         long now=now();
         if(active!=null&&active.from.equals(from))return;
         if(!attempted.equals(from)){attempted=from;attempts=0;retryAt=0;}
         if(attempts>=2||now<retryAt)return;
-        cancel();attempts++;Job job=new Job(from,series);active=job;
+        cancel();attempts++;Job job=new Job(from,series,current,stop);active=job;
         OkHttpClient transport=parent.http.newBuilder().dispatcher(new Dispatcher()).connectTimeout(3,TimeUnit.SECONDS).readTimeout(5,TimeUnit.SECONDS).callTimeout(10,TimeUnit.SECONDS)
             .followRedirects(false).followSslRedirects(false).addNetworkInterceptor(chain-> {
                 okhttp3.Request call=chain.request();boolean media=call.url().encodedPath().endsWith("/stream");String range=call.header("Range");
@@ -78,6 +81,7 @@ final class EpisodePreloader implements AutoCloseable {
             JSONObject next=EpisodePreloadPolicy.next(list,job.from,job.series);if(next==null)return;
             JSONObject full=job.api.item(next.optString("Id"));check(job);
             if(!"Episode".equals(full.optString("Type"))||!job.series.equals(full.optString("SeriesId"))||!next.optString("Id").equals(full.optString("Id")))return;
+            if(job.stopAtSeasonEnd&&SeriesPlayback.stop(true,true,job.current,full))return;
             JSONObject body=request.create(full);body.put("IsPlayback",false);body.put("AutoOpenLiveStream",false);body.put("EnableTranscoding",false);
             JSONObject info=job.api.post("/Items/"+full.optString("Id")+"/PlaybackInfo",body,"UserId",parent.account.user);check(job);
             JSONObject source=Json.array(info,"MediaSources").optJSONObject(0);

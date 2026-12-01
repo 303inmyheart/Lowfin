@@ -21,7 +21,7 @@ final class MediaAdapter extends RecyclerView.Adapter<MediaAdapter.Card> {
     void onActions(Consumer<JSONObject> action) { actions=action; }
     private final Images images; private final Consumer<JSONObject> open;
     private final boolean compact;
-    boolean wide;
+    boolean wide,episodeRuntime;
     MediaAdapter(Images images,boolean compact,Consumer<JSONObject> open) { this.images=images; this.open=open; this.compact=compact; setHasStableIds(true); }
     void set(List<JSONObject> list) { set(list,()->{}); }
     void set(List<JSONObject> list,Runnable committed) { differ.submitList(new ArrayList<>(list),committed); }
@@ -45,6 +45,10 @@ final class MediaAdapter extends RecyclerView.Adapter<MediaAdapter.Card> {
         JSONObject item=items.get(position);String label=Json.label(item);Ui.textIfChanged(holder.title,label); holder.image.ratio(wide?16.0/9:Artwork.ratio(item,false)); holder.image.crop(Artwork.crop(item,false));
         holder.image.transparent("TvChannel".equals(item.optString("Type")));
         JSONObject user=Json.object(item,"UserData"); String sub=item.optString("Type").equals("Season")?item.optInt("RecursiveItemCount",item.optInt("ChildCount"))+I18n.text(" Folgen"):item.optString("ChannelNumber",item.optString("ProductionYear",""));
+        if(episodeRuntime&&"Episode".equals(item.optString("Type"))) {
+            sub=Json.str(item,"ProductionYear");
+            if(item.optLong("RunTimeTicks")>0)sub+=(sub.isEmpty()?"":" · ")+Math.max(1,item.optLong("RunTimeTicks")/600000000L)+" min";
+        }
         if(Json.played(item)) sub+="  ✓";
         if(Json.position(item)>0) sub+="  ↻ "+Json.position(item)/60000+" min";
         if(user.optBoolean("IsFavorite")) sub+="  ★";

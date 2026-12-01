@@ -44,7 +44,7 @@ public final class SyncService extends Service {
                 JSONObject response=api.items(offset,150,"Movie,Series,Season,Episode,BoxSet,Video",null,null);
                 JSONArray items=Json.array(response,"Items"); total=response.optInt("TotalRecordCount",offset+items.length());
                 if(items.length()==0&&offset<total) throw new java.io.IOException("Incomplete metadata page");
-                library.put(items,stamp); offset+=items.length(); status(I18n.text("Metadaten: ")+offset+" / "+total);
+                library.putSnapshot(items,stamp); offset+=items.length(); status(I18n.text("Metadaten: ")+offset+" / "+total);
                 if(items.length()==0||offset>=total) break;
             }
             if(cancelled) return;
@@ -55,7 +55,7 @@ public final class SyncService extends Service {
                 while(!cancelled) {
                     waitForPlayback(); JSONObject response=api.items(start,150,MainActivity.viewTypes(view),id,null); JSONArray items=Json.array(response,"Items");
                     if(items.length()==0&&start<response.optInt("TotalRecordCount",start)) throw new java.io.IOException("Incomplete library page");
-                    library.put(items,stamp); library.link(id,items,stamp); start+=items.length(); status(I18n.text("Bibliothek: ")+view.optString("Name")+" · "+start+I18n.text(" Titel"));
+                    library.putSnapshot(items,stamp); library.link(id,items,stamp); start+=items.length(); status(I18n.text("Bibliothek: ")+view.optString("Name")+" · "+start+I18n.text(" Titel"));
                     if(items.length()==0||start>=response.optInt("TotalRecordCount",start)) break;
                 }
                 if(cancelled) return; library.completeLinks(id,stamp);

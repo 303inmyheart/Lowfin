@@ -65,3 +65,11 @@ A validated bounded response confirms the whole-file byte length before the firs
 For entries created before this fix, actual startup checks local cache metadata against the freshly negotiated source size. Only an existing unknown/mismatched entry triggers an authenticated, nonredirecting `bytes=0-0` request to the server's finite static file route. Its response must confirm the expected total length before metadata is repaired. Healthy entries and absent/disabled caches cause no validation request. The check runs on the existing background startup worker with a five-second upper limit. If validation fails, that playback uses the ordinary uncached source; existing cached data is retained. Live, HLS and disc playback do not use this repair path.
 
 Regression coverage includes cancelled partial writes, legacy-length recovery, cache reuse and tail seeking after repair, incorrect totals, unsupported ranges, external origins and cache-disabled paths.
+
+## Stop at season boundaries
+
+The series detail page's **Series autoplay** dialog offers **Stop autoplay at the end of a season**, off by default. It affects automatic transitions, including terminal-outro and preloaded handoffs. Manual Next and manually starting another season remain available. Preloading also respects the boundary. Season IDs take precedence over season numbers; if a chosen stop rule cannot confirm the same season, automatic playback stops conservatively.
+
+A compatible Companion advertises `seriesPlayback` and stores the preference per authenticated user and visible series. Lowfin reads it in parallel with playback startup and waits for that result before an automatic transition if necessary. Temporary read failures retain the last confirmed choice; failed remote writes show an error without changing the saved local choice. Older/absent plugins use account-scoped local settings. No existing choice is silently uploaded to override a server preference.
+
+The setting does not activate completion/resume rules or modify Jellyfin user data. Other clients are unaffected. The server endpoints `GET/PUT /Lowfin/Companion/v1/series/{seriesId}/playback` use a separate revision-checked preference record; PUT accepts `expectedRevision` and `stopAtSeasonEnd`.

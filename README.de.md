@@ -17,9 +17,9 @@ Nativer Jellyfin-Client für schwache **Android-TV-, Google-TV- und Fire-TV-Ger�
 - **Filme und Serien:** Bibliotheken, globale Suche, umfangreiche Staffelsammlungen, bibliothekseigene Fortsetzen-/Als-Nächstes-Reihen, Schauspielerseiten, Favoriten, Später ansehen und Gesehen/Ungesehen. Anmeldung mit Jellyfin-Benutzername und Passwort, danach automatische Anmeldung mit dem letzten Konto.
 - **Anpassbare Startseite:** Weiterschauen, Als Nächstes, Weil du gesehen hast, Genre-Reihen und Zuletzt hinzugefügt pro Bibliothek. Optionales Entdeckungsbanner und Bibliothekszeile; Sichtbarkeit und Reihenfolge sind einstellbar.
 - **Details und Bewertungen:** Bilder, Beschreibung, Genres, Laufzeit, Auflösung/Dateigröße und optionale Bewertungen von OMDb, MDBList und TMDB. API-Keys lokal eingeben/importieren oder die Freigabe über Companion nutzen.
-- **Native Wiedergabe:** Tonspur-/Untertitelauswahl, 5.1-auf-Stereo-Downmix, einstellbare Puffer/Videocache, Intro-/Outro-Skip über Jellyfin-Mediensegmente und nativer Trailer-Player. Unterstützte Formate hängen vom Gerät und den Medien ab.
+- **Native Wiedergabe:** Tonspur-/Untertitelauswahl, 5.1-auf-Stereo-Downmix, einstellbare Puffer/Videocache, Intro-/Outro-Skip über Jellyfin-Mediensegmente, Staffelstopp pro Serie und nativer Trailer-Player. Unterstützte Formate hängen vom Gerät und den Medien ab.
 - **Live TV:** Senderliste, Programminformationen und TV-Programmübersicht. Ohne Live-TV-Angebot des Servers wird der Bereich ausgeblendet.
-- **Persistenter Bibliothekscache:** optionales Vorladen von Metadaten und Bildern. Mit Companion erhält ein fertiger Cache gezielte Änderungen statt wiederholter vollständiger Scans.
+- **Persistenter Bibliothekscache:** optionales Vorladen von Metadaten und Bildern. Mit Companion erhält ein fertiger Cache gezielte Änderungen und bestätigte Löschungen statt wiederholter vollständiger Scans.
 - **TV-Integration:** optionale Android-TV-Startbildschirmzeilen für Wiedergabefortschritt und Empfehlungen; die Verfügbarkeit hängt vom Launcher ab.
 - **Anpassbare Darstellung:** dezente Akzentfarben, optionale Animationen, bibliotheksbasierter Bildschirmschoner und fernbedienbare Einstellungen.
 

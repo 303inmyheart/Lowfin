@@ -58,6 +58,33 @@ final class Images {
             main.post(()-> { if(context.getApplicationContext() instanceof LowfinApp) { LowfinApp app=(LowfinApp)context.getApplicationContext(); if(app.images==this&&!app.syncing&&stored>0&&app.syncStatus.equals(I18n.text("Cache noch nicht erstellt"))) app.syncStatus=I18n.text("Gespeicherte Cover: ")+stored+" · "+storedBytes/1048576+" MB"; } });
         });
     }
+    volatile java.util.function.Predicate<String> deleted=owner->false;
+    private static String owner(JSONObject item,boolean wide,int width) {
+        String path=Api.imageRef(item,width,wide).path;String id=path.substring("/Items/".length(),path.indexOf("/Images/"));
+        String canonical=Json.normalizedId(id);return canonical.isEmpty()?id.replaceAll("[^A-Za-z0-9-]",""):canonical;
+    }
+    private File file(JSONObject item,boolean wide,int width){return new File(directory,owner(item,wide,width)+"_"+key(item,wide,width)+".jpg");}
+    /** Keep existing launcher URIs and avoid filesystem mutations on legacy cache hits. */
+    private File ownedOrLegacy(JSONObject item,boolean wide,int width) {
+        File target=file(item,wide,width);if(target.isFile())return target;
+        File legacy=new File(directory,key(item,wide,width)+".jpg");return legacy.isFile()?legacy:target;
+    }
+    void removeCached(List<JSONObject> items) throws Exception {
+        scanned.await();File[] files;
+        synchronized(this){if(closed)throw new IOException("Artwork repository closed");files=directory.listFiles(file->file.getName().endsWith(".jpg"));if(files==null)throw new IOException("Artwork directory unavailable");}
+        boolean hasLegacy=false;for(File file:files)if(file.getName().indexOf('_')<0){hasLegacy=true;break;}
+        Set<String> owners=new HashSet<>(),legacy=new HashSet<>();
+        Set<Integer> widths=new HashSet<>(Arrays.asList(240,280,300,320,360,400,420,480,540,600,640,720,800,840,900,960,1080,1120,1200,1260,1280,1440,displayWidth(240),displayWidth(720)));
+        for(JSONObject item:items){String id=Json.str(item,"Id"),canonical=Json.normalizedId(id);id=canonical.isEmpty()?id:canonical;owners.add(id);if(!hasLegacy)continue;
+            List<JSONObject> variants=new ArrayList<>();variants.add(item);JSONObject logo=Artwork.logo(item),backdrop=Artwork.backdrop(item);if(logo!=null)variants.add(logo);if(backdrop!=null)variants.add(backdrop);
+            for(JSONObject variant:variants)for(int width:widths)for(boolean wide:new boolean[]{false,true})if(id.equals(owner(variant,wide,width)))legacy.add(key(variant,wide,width));
+        }
+        synchronized(this){if(closed)throw new IOException("Artwork repository closed");inventoryIndex.beginMutation();
+            boolean failed=false;for(File file:files){String name=file.getName(),hash=name.substring(0,name.length()-4);int split=hash.indexOf('_');if(!(split>0&&owners.contains(hash.substring(0,split)))&&!legacy.contains(hash))continue;
+                long size=file.length();if(file.delete()){diskBytes=Math.max(0,diskBytes-size);diskFiles=Math.max(0,diskFiles-1);memory.remove(split>0?hash.substring(split+1):hash);}else if(file.exists())failed=true;}
+            for(String hash:legacy)memory.remove(hash);queueInventorySave();if(failed)throw new IOException("Artwork cleanup incomplete");
+        }
+    }
     String key(JSONObject item) { return key(item,false,displayWidth(240)); }
     String key(JSONObject item,boolean wide) { return key(item,wide,displayWidth(240)); }
     private String key(JSONObject item,boolean wide,int width) {
@@ -130,7 +157,7 @@ final class Images {
                 BitmapFactory.Options options=new BitmapFactory.Options(); options.inJustDecodeBounds=true; BitmapFactory.decodeFile(file.getPath(),options);
                 options.inJustDecodeBounds=false; options.inSampleSize=1; options.inPreferredConfig=Bitmap.Config.RGB_565;
                 while(options.outWidth/options.inSampleSize>width*2) options.inSampleSize*=2;
-                Bitmap decoded=BitmapFactory.decodeFile(file.getPath(),options); if(decoded!=null&&!closed) memory.put(key,decoded); return decoded;
+                Bitmap decoded=BitmapFactory.decodeFile(file.getPath(),options); if(decoded!=null&&!closed&&file.isFile()) memory.put(key,decoded); return decoded;
             });
             FutureTask<Bitmap> existing=decoding.putIfAbsent(key,task);
             try { if(existing==null) { task.run(); bitmap=task.get(); } else bitmap=existing.get(); }
@@ -144,10 +171,11 @@ final class Images {
     private void firstShown() { if(firstReady.compareAndSet(false,true)) Log.i("LowfinImages","First artwork shown after "+(SystemClock.elapsedRealtime()-openedAt)+" ms"); }
     private File cached(JSONObject item,boolean wide,int width) { return cached(item,wide,width,false); }
     private File cached(JSONObject item,boolean wide,int width,boolean visible) {
-        File target=new File(directory,key(item,wide,width)+".jpg");
+        if(deleted.test(owner(item,wide,width)))return null;
+        File target=ownedOrLegacy(item,wide,width);
         // Existing HD precache files are already larger than the small library cards.
         boolean exists=target.isFile();
-        if(!exists&&width>240&&width<=320) {target=new File(directory,key(item,wide,240)+".jpg");exists=target.isFile();}
+        if(!exists&&width>240&&width<=320) {target=ownedOrLegacy(item,wide,240);exists=target.isFile();}
         if(!exists||target.length()==0) return null;
         long now=System.currentTimeMillis(); if(visible&&now-target.lastModified()>3600000) target.setLastModified(now); return target;
     }
@@ -155,7 +183,7 @@ final class Images {
     File fetch(JSONObject item,boolean wide) throws Exception { return fetch(item,wide,displayWidth(240),false); }
     File fetchBackdrop(JSONObject item) throws Exception { JSONObject backdrop=Artwork.backdrop(item); return backdrop==null?null:fetch(backdrop,true,displayWidth(720),false); }
     private File fetch(JSONObject item,boolean wide,int width,boolean foreground) throws Exception {
-        if(closed||"TvChannel".equals(item.optString("Type"))||!api.hasImage(item,wide)) return null;
+        if(closed||deleted.test(owner(item,wide,width))||"TvChannel".equals(item.optString("Type"))||!api.hasImage(item,wide)) return null;
         File cached=cached(item,wide,width); if(cached!=null) return cached;
         String key=key(item,wide,width); FutureTask<File> task=new FutureTask<>(()->download(item,wide,width,foreground));
         FutureTask<File> existing=pending.putIfAbsent(key,task);
@@ -163,13 +191,13 @@ final class Images {
         try { task.run(); return task.get(); } finally { pending.remove(key,task); }
     }
     private File download(JSONObject item,boolean wide,int width,boolean foreground) throws Exception {
-        scanned.await(); if(closed) return null;
+        scanned.await(); if(closed||deleted.test(owner(item,wide,width))) return null;
         File cached=cached(item,wide,width); if(cached!=null) return cached;
         long max=(long)context.getSharedPreferences("settings",0).getInt("cacheMb",1024)*1024*1024;
         long generation; synchronized(this) { generation=epoch; if(!foreground&&max>0&&diskBytes>=max) return null; }
         if(directory.getUsableSpace()<64L*1024*1024) return null;
         synchronized(this) { inventoryIndex.beginMutation(); activeWrites++; }
-        File target=new File(directory,key(item,wide,width)+".jpg"),temp=null;
+        File target=file(item,wide,width),temp=null;
         long began=SystemClock.elapsedRealtime();
         try {
             temp=File.createTempFile("artwork-",".part",directory);
@@ -181,7 +209,7 @@ final class Images {
                 }
             }
             synchronized(this) {
-                if(closed||epoch!=generation) return null;
+                if(closed||epoch!=generation||deleted.test(owner(item,wide,width))) return null;
                 if(target.isFile()&&target.length()>0) return target;
                 if(max>0&&diskBytes+temp.length()>max) {
                     if(!foreground) return null;

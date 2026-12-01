@@ -286,10 +286,13 @@ final class HomeAdapter extends RecyclerView.Adapter<HomeAdapter.Shelf> {
     void metadata(org.json.JSONObject response) {
         Map<String,JSONObject> changed=new HashMap<>(); org.json.JSONArray values=Json.array(response,"changes");
         for(int i=0;i<values.length();i++) { JSONObject item=Json.object(values.optJSONObject(i),"item"); if(!item.optString("Id").isEmpty()) changed.put(item.optString("Id"),item); }
-        if(changed.isEmpty()) return;
+        Set<String> removed=new HashSet<>();org.json.JSONArray deleted=Json.array(response,"removed");for(int i=0;i<deleted.length();i++)removed.add(deleted.optString(i));
+        if(changed.isEmpty()&&removed.isEmpty()) return;
         for(int row=0;row<rows.size();row++) {
             if(banner(row)) {
-                boolean modified=false;for(int i=0;i<discovery.items.size();i++) {JSONObject fresh=changed.get(discovery.items.get(i).optString("Id"));if(fresh!=null&&"Movie".equals(fresh.optString("Type"))) {discovery.items.set(i,fresh);modified=true;}}
+                boolean modified=false;String selected=discovery.current()==null?"":discovery.current().optString("Id");
+                if(discovery.items.removeIf(item->removed.contains(item.optString("Id")))){modified=true;discovery.index=Math.min(discovery.index,discovery.items.size()-1);for(int i=0;i<discovery.items.size();i++)if(selected.equals(discovery.items.get(i).optString("Id")))discovery.index=i;discovery.empty=discovery.items.isEmpty();}
+                for(int i=0;i<discovery.items.size();i++) {JSONObject fresh=changed.get(discovery.items.get(i).optString("Id"));if(fresh!=null&&"Movie".equals(fresh.optString("Type"))) {discovery.items.set(i,fresh);modified=true;}}
                 if(modified&&discovery.observer!=null) discovery.observer.run();continue;
             }
             List<JSONObject> previous=rows.get(row),updated=null;
@@ -297,6 +300,7 @@ final class HomeAdapter extends RecyclerView.Adapter<HomeAdapter.Shelf> {
                 JSONObject replacement=changed.get(previous.get(i).optString("Id"));
                 if(replacement!=null) { if(updated==null) updated=new ArrayList<>(previous);updated.set(i,replacement); }
             }
+            if(!removed.isEmpty()){List<JSONObject> kept=updated==null?new ArrayList<>(previous):updated;if(kept.removeIf(item->removed.contains(item.optString("Id"))))updated=kept;}
             if(updated!=null) update(row,updated);
         }
     }

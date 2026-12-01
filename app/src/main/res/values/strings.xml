@@ -493,4 +493,7 @@
     <string name="next_preload_title">Preload the next episode</string>
     <string name="next_preload_seconds">Target preload duration</string>
     <string name="next_preload_hint">Cache the beginning and file index of the next episode on storage before automatic playback. Approximately 15–60 seconds, limited to 32 MB and part of the video cache. One player; no background decoding. Direct-play files only. Stops if current playback needs buffering. Disable the video cache to disable media preloading.</string>
+    <string name="series_playback_title">Series autoplay</string>
+    <string name="series_stop_season">Stop autoplay at the end of a season</string>
+    <string name="series_stop_season_hint">Keep playing within this season, then stop before the next season. Manual playback is always possible. With a compatible Companion, this choice is shared across your Lowfin devices for this user; otherwise it is saved on this device.</string>
 </resources>

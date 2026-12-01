@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.1
+
+- Add a per-series option to stop autoplay at season boundaries. Share choices across devices with Companion, with local fallback; manual episode selection remains available.
+- Show episode runtime beside the year in season episode grids.
+- Automatically remove deleted Jellyfin media, saved list entries, ratings and associated artwork from the persistent cache. Verify existing caches in the background without rebuilding healthy data.
+
 ## 1.7
 
 - Add optional next-episode preloading with selectable 15-, 30- or 60-second targets and bounded disk-cache usage.

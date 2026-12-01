@@ -2,6 +2,18 @@
 
 Maintain low-end Android TV performance, remote navigation, optional Companion integration, accessible settings and privacy-safe releases. Preserve compatibility, persistent caches and existing playback behavior.
 
+## Cache deletion reconciliation (local testing)
+
+- Validate cached IDs after Companion resets/history gaps and once for existing caches, preserving healthy metadata/artwork without a full baseline.
+- Require individual 404 confirmation, persist progress and deletion cleanup, and fence late responses/downloads.
+- Remove stale snapshots/ratings and owned artwork, retaining shared images and normal playback.
+- Bound maintenance work with indexed provider deletions, a transaction-safe tombstone memo, compact cleanup records and coalesced artwork sweeps.
+
+## Per-series season-end autoplay (local testing)
+
+- Add an optional stop at season boundaries, including preloaded/outro handoffs, while preserving manual Next and normal completion reporting.
+- Store choices per user/series in Companion with visibility checks and optimistic concurrency; retain account-scoped local preferences without a compatible plugin.
+
 ## Next-episode disk preloading (local testing)
 
 - Prefetch bounded file-start and file-index ranges shortly before the next episode, without a second player or decoder.

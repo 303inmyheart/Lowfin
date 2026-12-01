@@ -38,6 +38,8 @@ public final class PlayerActivity extends Activity {
     private final Set<String> skipped=new HashSet<>();
     private PlayerView view;
     private ExoPlayer player;
+    private java.util.concurrent.CompletableFuture<Boolean> seasonRule=java.util.concurrent.CompletableFuture.completedFuture(false);
+    private boolean seasonRuleWaiting;
     private EpisodePreloader episodePreloader;
     private VideoCache.ReadStats videoReads;
     private PlaybackStartupTrace startupTrace;
@@ -200,6 +202,7 @@ public final class PlayerActivity extends Activity {
     }
     private void load(long position,boolean keepSelections) { load(position,keepSelections,true); }
     private void load(long position,boolean keepSelections,boolean revealControls) {
+        seasonRuleWaiting=false;seasonRule=java.util.concurrent.CompletableFuture.completedFuture(false);
         revealControlsOnStart=revealControls;preparedGeneration=-1;introSeekBegan=-1;introContentBegan=-1;contentTransitionBegan=transitionBegan;
         boolean retain=nextPlayerHandoff;nextPlayerHandoff=false;
         if(noticeDuck!=null)noticeDuck.close();
@@ -234,6 +237,10 @@ public final class PlayerActivity extends Activity {
                 // Companion prepare reads identity only and fetches fresh rules; no prefetched rule/session is reused.
                 if(parallelStart)startup=new PlaybackStart(prepareCompanion(Json.obj("Id",id,"Type","Episode"),0,true,false,isLive,g),0,true);
                 long stage=SystemClock.elapsedRealtime(); JSONObject detailed=api.item(id);
+                final SeriesPlayback seriesSettings=new SeriesPlayback(this,api.account,app.companion);
+                final String seriesId="Episode".equals(detailed.optString("Type"))?detailed.optString("SeriesId"):"";
+                final java.util.concurrent.CompletableFuture<Boolean> requestedSeasonRule=seriesId.isEmpty()?java.util.concurrent.CompletableFuture.completedFuture(false):java.util.concurrent.CompletableFuture.supplyAsync(()->seriesSettings.refresh(seriesId),app.io);
+
                 android.util.Log.i("LowfinPlayer","Item metadata: "+(SystemClock.elapsedRealtime()-stage)+" ms");
                 final long initialPosition=PlaybackPolicy.startPosition(detailed,position,getIntent().getBooleanExtra("resumeFromHome",false),restart,keepPosition);
                 if(g!=generation||released)return;
@@ -300,7 +307,7 @@ public final class PlayerActivity extends Activity {
                 android.util.Log.i("LowfinPlayer","Stream data source ready: "+(SystemClock.elapsedRealtime()-stage)+" ms");
                 runOnUiThread(()-> {
                     if(g!=generation||released) { closeNegotiated(liveStream,playSession); return; }
-                    videoReads=reads;item=full; source=src; sourceId=src.optString("Id"); sessionId=playSession; liveId=liveStream; method=mode;
+                    seasonRule=requestedSeasonRule;videoReads=reads;item=full; source=src; sourceId=src.optString("Id"); sessionId=playSession; liveId=liveStream; method=mode;
                     companionSession=companionPrepared.session; requestedPosition=startPosition;
                     liveCandidates=liveUrls; liveCandidate=0; audio=selectedAudio; subtitle=selectedSubtitle; prepare(url,useHls,isLive?0:startPosition,g,data); updateChromeTitle();
                     app.channels.engaged(api.account,id);
@@ -678,11 +685,11 @@ public final class PlayerActivity extends Activity {
         LocalPlayback.negotiate(request);PlaybackOptions.negotiate(request,app.settings);HdrPolicy.configure(this,request,app.settings.getBoolean("hdrPlayback",false));return request;
     }
     private void pollNextPreload(long position) {
-        if(episodePreloader==null)return;
+        if(episodePreloader==null||!seasonRule.isDone())return;
         if(!app.settings.getBoolean("nextEpisodePreload",true)||!app.settings.getBoolean("nextEpisode",true)||!"Episode".equals(item.optString("Type"))||!"DirectPlay".equals(method)) {episodePreloader.reset();return;}
         long duration=player.getDuration(),end=EpisodePreloadPolicy.end(duration,segments,app.settings.getBoolean("skipOutro",true));
         int seconds=EpisodePreloadPolicy.seconds(app.settings.getInt("nextEpisodePreloadSeconds",30));
-        if(EpisodePreloadPolicy.eligible(position,duration,Math.max(0,player.getBufferedPosition()-position),end,player.isPlaying(),seconds))episodePreloader.start(item.optString("Id"),item.optString("SeriesId"),seconds);
+        if(EpisodePreloadPolicy.eligible(position,duration,Math.max(0,player.getBufferedPosition()-position),end,player.isPlaying(),seconds))episodePreloader.start(item,seconds,seasonRule.getNow(false));
     }
     private void finishEpisode(){finishEpisode(null);}
     private void finishEpisode(JSONObject preparedNext) {
@@ -693,10 +700,17 @@ public final class PlayerActivity extends Activity {
     private void nextEpisode(boolean automatic){nextEpisode(automatic,null);}
     private void nextEpisode(boolean automatic,JSONObject preparedNext) {
         if(!"Episode".equals(item.optString("Type"))) return;
+        if(automatic&&!seasonRule.isDone()) {
+            if(seasonRuleWaiting)return;seasonRuleWaiting=true;final int waitingGeneration=generation;
+            if(player!=null)player.pause();
+            seasonRule.thenAccept(stop->runOnUiThread(()-> {if(waitingGeneration!=generation||released)return;seasonRuleWaiting=false;nextEpisode(true,preparedNext);}));return;
+        }
+        final boolean stopAtSeasonEnd=automatic&&seasonRule.getNow(false);
         if(!automatic||transitionBegan<0)transitionBegan=SystemClock.elapsedRealtime();
         final String id=item.optString("Id"),series=item.optString("SeriesId"); int g=generation;final long transitionRequest=transitionBegan;
         JSONObject prefetched=preparedNext!=null?preparedNext:episodePreloader==null?null:episodePreloader.candidate(id);
         if(episodePreloader!=null)episodePreloader.cancel();
+        if(prefetched!=null&&SeriesPlayback.stop(automatic,stopAtSeasonEnd,item,prefetched)) {transitionBegan=-1;finish();return;}
         nextPlayerHandoff=EpisodePlayerReuse.retain(automatic,prefetched!=null,player!=null&&(player.getPlaybackState()==Player.STATE_ENDED||episodeCompletion.terminal()),!live&&"DirectPlay".equals(method),app.settings.getBoolean("videoDenoise",false));
         if(prefetched!=null) {cleanupSession();item=prefetched;audio=-1;sourceId=null;forceHls=false;explicitRestart=true;nextPreloadHandoff=true;load(0,false,!automatic);return;}
         network.execute(()-> { try {
@@ -705,8 +719,10 @@ public final class PlayerActivity extends Activity {
             JSONArray episodes=Json.array(api.get("/Shows/"+series+"/Episodes","UserId",api.account.user,"StartItemId",id,"Limit",2,"Fields","Overview,ParentId"),"Items");
             if(episodes.length()>1&&id.equals(episodes.optJSONObject(0).optString("Id"))) next=episodes.optJSONObject(1);
             else if(episodes.length()==1&&id.equals(episodes.optJSONObject(0).optString("Id"))) next=null;
+            if(stopAtSeasonEnd&&next!=null)next=api.item(next.optString("Id"));
             JSONObject chosen=next;
             runOnUiThread(()-> { if(g!=generation||released) return; if(chosen==null) { if(transitionBegan==transitionRequest)transitionBegan=-1;toast(I18n.text("Keine weitere Folge")); if(automatic) finish(); return; }
+                if(SeriesPlayback.stop(automatic,stopAtSeasonEnd,item,chosen)) {nextPlayerHandoff=false;transitionBegan=-1;finish();return;}
                 cleanupSession(); item=chosen; audio=-1; sourceId=null; forceHls=false; explicitRestart=true; load(0,false,!automatic);
             });
         } catch(Exception e) { runOnUiThread(()-> { if(g==generation) {if(transitionBegan==transitionRequest)transitionBegan=-1;toast(I18n.text("Nächste Folge konnte nicht geladen werden"));} }); } });

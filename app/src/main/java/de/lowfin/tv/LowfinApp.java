@@ -53,7 +53,7 @@ public final class LowfinApp extends Application {
         account=a;
         tracearr=a==null?null:createTracearr(a);
         if(diagnostics!=null)diagnostics.clear();
-        if(a!=null) { api=new Api(a);api.diagnostics=diagnostics; library=new Library(this,a.scope()); companion=new CompanionApi(this,api,library); images=new Images(this,api,a.scope()); ratings=new Ratings(this,library,api); cacheChanges=new CacheChanges(this,companion,images); }
+        if(a!=null) { api=new Api(a);api.diagnostics=diagnostics; library=new Library(this,a.scope()); companion=new CompanionApi(this,api,library); images=new Images(this,api,a.scope()); final Library imageLibrary=library;images.deleted=imageLibrary.pruning::deleted; ratings=new Ratings(this,library,api); cacheChanges=new CacheChanges(this,companion,images); }
         else { api=null; library=null; images=null; ratings=null; companion=null; }
         if(cacheChanges!=null&&!resumedActivities.isEmpty()) cacheChanges.resume();
         if(a!=null&&channels!=null) channels.schedule();

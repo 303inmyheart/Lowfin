@@ -19,9 +19,10 @@ import static org.junit.Assert.*;
 public class EpisodePreloadTest {
     private MockWebServer server; private VideoCache cache; private Api api; private EpisodePreloader loader;
     private final byte[] media=new byte[256*1024];
+    private String fixtureSeason="";
     private volatile boolean badRange,blockMetadata,missingSourceRuntime,slowMedia; private final CountDownLatch metadata=new CountDownLatch(1),release=new CountDownLatch(1);
     private JSONObject source(){JSONObject value=Json.obj("Id","source","Protocol","File","Size",media.length,"Bitrate",32768,"RunTimeTicks",640000000L,"SupportsDirectPlay",true,"LiveStreamId",JSONObject.NULL);if(missingSourceRuntime)value.remove("RunTimeTicks");return value;}
-    private JSONObject episode(String id){return Json.obj("Id",id,"SeriesId","series","Type","Episode","IndexNumber",1,"RunTimeTicks",640000000L);}
+    private JSONObject episode(String id){return Json.obj("Id",id,"SeriesId","series","Type","Episode","IndexNumber",1,"RunTimeTicks",640000000L,"SeasonId",fixtureSeason.isEmpty()?JSONObject.NULL:fixtureSeason);}
     @Before public void setup() throws Exception {
         for(int i=0;i<media.length;i++)media[i]=(byte)(i%251);
         server=new MockWebServer();server.setDispatcher(new Dispatcher(){@Override public MockResponse dispatch(RecordedRequest r) throws InterruptedException {
@@ -179,6 +180,14 @@ public class EpisodePreloadTest {
         assertFalse(cache.repairLength(api,external,revision,media.length));assertEquals(before+1,server.getRequestCount());
         cache.close();cache=new VideoCache(RuntimeEnvironment.getApplication(),0);
         assertTrue(cache.repairLength(api,playbackUrl(),revision,media.length));assertEquals(before+1,server.getRequestCount());
+    }
+    @Test public void configuredSeasonBoundaryStopsBeforeMediaNegotiationOrDownload() throws Exception {
+        fixtureSeason="following-season";JSONObject current=episode("first").put("SeasonId","previous-season");
+        loader.start(current,15,true);waitDone();assertNull(loader.candidate("first"));
+        assertEquals(2,server.getRequestCount());assertEquals(0,loader.status().optLong("bytes"));
+    }
+    @Test public void sameSeasonContinuesPreloadingWhenSeasonStopIsEnabled() throws Exception {
+        fixtureSeason="same";loader.start(episode("first"),15,true);waitDone();assertNotNull(loader.candidate("first"));assertEquals(5,server.getRequestCount());
     }
     @Test public void cacheOffMakesNoSpeculativeApiCalls() throws Exception {
         loader.close();cache.close();cache=new VideoCache(RuntimeEnvironment.getApplication(),0);loader=new EpisodePreloader(api,cache,item->new JSONObject(),(a,b,c,d)->{});

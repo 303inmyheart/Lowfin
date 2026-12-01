@@ -15,6 +15,7 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.concurrent.*;
+import java.util.*;
 import static org.junit.Assert.*;
 import static org.robolectric.Shadows.shadowOf;
 
@@ -102,7 +103,7 @@ public class ImagesTest {
     @Test public void old240PixelHdCacheIsReusedInsteadOfRequestedAgain() throws Exception {
         byte[] digest=MessageDigest.getInstance("SHA-256").digest(api.image(item("old"),240,false).getBytes(StandardCharsets.UTF_8)); StringBuilder key=new StringBuilder(); for(byte value:digest) key.append(String.format("%02x",value));
         File legacy=new File(images.directory,key+".jpg"); try(OutputStream output=new FileOutputStream(legacy)) { output.write(picture); }
-        ImageView view=new ImageView(context); images.show(view,item("old")); awaitImage(view); assertEquals(legacy,images.fetch(item("old"))); assertEquals(0,server.getRequestCount());
+        ImageView view=new ImageView(context); images.show(view,item("old")); awaitImage(view); assertEquals(legacy,images.fetch(item("old"))); assertTrue(legacy.isFile()); assertEquals(0,server.getRequestCount());
     }
     @Test public void readingCacheSizeDoesNotWaitForMaintenanceHoldingTheImageLock() throws Exception {
         CountDownLatch held=new CountDownLatch(1),unlock=new CountDownLatch(1);Images repository=images;
@@ -146,4 +147,25 @@ public class ImagesTest {
         images.show(reused,Json.obj("Id","missing","Type","Movie"));
         assertNull(reused.getDrawable());assertEquals(1,clears.get());
     }
+    @Test public void deletionRemovesAllOwnedVersionsAndPreservesOtherMedia() throws Exception {
+        JSONObject first=item("owned");File old=images.fetch(first);JSONObject updated=item("owned");updated.put("ImageTags",Json.obj("Primary","new-tag"));File current=images.fetch(updated);File neighbor=images.fetch(item("neighbor"));
+        android.util.LruCache<?,?> keys=org.robolectric.util.ReflectionHelpers.getField(images,"keyHashes");int misses=keys.missCount();
+        assertTrue(old.isFile());assertTrue(current.isFile());images.removeCached(Collections.singletonList(updated));assertEquals(misses,keys.missCount());assertFalse(old.exists());assertFalse(current.exists());assertTrue(neighbor.isFile());
+    }
+    @Test public void deletingEpisodeKeepsItsSharedSeriesPoster() throws Exception {
+        JSONObject series=item("series-owner");JSONObject episode=Json.obj("Id","episode","Type","Episode","SeriesId","series-owner","SeriesPrimaryImageTag",Json.str(Json.object(series,"ImageTags"),"Primary"));
+        File shared=images.fetch(episode);assertTrue(shared.isFile());images.removeCached(Collections.singletonList(episode));assertTrue(shared.isFile());images.removeCached(Collections.singletonList(series));assertFalse(shared.exists());
+    }
+    @Test public void deletedOwnerCannotBeRecreatedByAnInflightDownload() throws Exception {
+        Set<String> removed=ConcurrentHashMap.newKeySet();images.deleted=removed::contains;
+        Future<File> slow=calls.submit(()->images.fetch(item("slow")));assertTrue(blocked.await(2,TimeUnit.SECONDS));removed.add("slow");images.removeCached(Collections.singletonList(item("slow")));release.countDown();assertNull(slow.get(2,TimeUnit.SECONDS));
+        assertEquals(0,images.directory.listFiles(file->file.getName().endsWith(".jpg")).length);
+    }
+
+    @Test public void deletionAlsoCollectsLegacyArtworkWithoutTouchingOtherImages() throws Exception {
+        JSONObject old=item("legacy-cleanup");byte[] digest=MessageDigest.getInstance("SHA-256").digest(api.image(old,240,false).getBytes(StandardCharsets.UTF_8));StringBuilder hash=new StringBuilder();for(byte value:digest)hash.append(String.format("%02x",value));
+        File legacy=new File(images.directory,hash+".jpg");try(OutputStream out=new FileOutputStream(legacy)){out.write(picture);}File neighbor=images.fetch(item("neighbor"));
+        images.removeCached(Collections.singletonList(old));assertFalse(legacy.exists());assertTrue(neighbor.isFile());
+    }
+
 }

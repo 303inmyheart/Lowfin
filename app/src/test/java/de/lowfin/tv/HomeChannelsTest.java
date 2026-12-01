@@ -300,6 +300,13 @@ public class HomeChannelsTest {
         try { art.openFile(uri,"w"); fail("Must not allow writes"); } catch(FileNotFoundException expected) {}
         app.setAccount(null); try { art.openFile(uri,"r"); fail("Logged out account must not expose artwork"); } catch(FileNotFoundException expected) {}
     }
+    @Test public void artworkProviderSupportsOwnedFilesWithoutLooseningPathOrAccountChecks() throws Exception {
+        ArtProvider art=new ArtProvider();ProviderInfo info=new ProviderInfo();info.authority="de.lowfin.tv.art";art.attachInfo(app,info);
+        String name="1".repeat(32)+"_"+"a".repeat(64)+".jpg";File directory=new File(app.getFilesDir(),"covers-"+account.scope());directory.mkdirs();try(OutputStream out=new FileOutputStream(new File(directory,name))){out.write(new byte[]{1,2,3});}
+        Uri uri=new Uri.Builder().scheme("content").authority("de.lowfin.tv.art").appendPath(account.scope()).appendPath(name).build();try(ParcelFileDescriptor file=art.openFile(uri,"r")){assertNotNull(file);}
+        for(String bad:new String[]{"../"+name,"not-an-owner_"+"a".repeat(64)+".jpg",name+".xml"}){Uri invalid=new Uri.Builder().scheme("content").authority("de.lowfin.tv.art").appendPath(account.scope()).appendPath(bad).build();assertThrows(FileNotFoundException.class,()->art.openFile(invalid,"r"));}
+        Uri foreign=new Uri.Builder().scheme("content").authority("de.lowfin.tv.art").appendPath("other").appendPath(name).build();assertThrows(FileNotFoundException.class,()->art.openFile(foreign,"r"));assertThrows(FileNotFoundException.class,()->art.openFile(uri,"w"));
+    }
     @Test public void launcherLinksCarryItemAndScopeWithoutAuthSecrets() {
         Intent link=HomeChannels.link(app,account,"episode","resume");
         assertEquals("lowfin",link.getData().getScheme()); assertEquals("episode",link.getData().getLastPathSegment());

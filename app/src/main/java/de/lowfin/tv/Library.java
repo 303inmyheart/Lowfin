@@ -22,14 +22,17 @@ final class Library extends SQLiteOpenHelper {
         SQLiteDatabase db=super.getWritableDatabase();openedDatabase=db;return db;
     }
     @Override public synchronized void close() { openedDatabase=null;super.close(); }
-    Library(Context context,String scope) { super(context,"library-"+scope+".db",null,8); setWriteAheadLoggingEnabled(true); }
+    final CachePruning pruning=new CachePruning(this);
+    boolean retired(){return cacheRetired;}
+    Library(Context context,String scope) { super(context,"library-"+scope+".db",null,9); setWriteAheadLoggingEnabled(true); }
+    @Override public void onOpen(SQLiteDatabase db){super.onOpen(db);if(!db.isReadOnly())CachePruning.pendingIndex(db);}
     @Override public void onCreate(SQLiteDatabase db) {
         db.execSQL("CREATE TABLE items (id TEXT PRIMARY KEY,type TEXT,parent TEXT,series TEXT,name TEXT,season INTEGER,episode INTEGER,position INTEGER,played INTEGER,favorite INTEGER,json TEXT,stamp INTEGER)");
         db.execSQL("CREATE INDEX library_type ON items(type,name)");
         db.execSQL("CREATE INDEX library_parent ON items(parent,season,episode)");
         db.execSQL("CREATE INDEX library_series ON items(series,season,episode)");
         db.execSQL("CREATE TABLE state (key TEXT PRIMARY KEY,value TEXT)");
-        members(db); genreTable(db); companionTable(db); artworkQueue(db); performanceIndexes(db);
+        members(db); genreTable(db); companionTable(db); artworkQueue(db); performanceIndexes(db); CachePruning.schema(db);
     }
     private void companionTable(SQLiteDatabase db) { db.execSQL("CREATE TABLE IF NOT EXISTS companion (companion_item TEXT PRIMARY KEY,companion_json TEXT,companion_resume INTEGER,companion_has_resume INTEGER,companion_stamp INTEGER,companion_visible INTEGER NOT NULL DEFAULT 1)"); }
     synchronized void companionState(String id,JSONObject state) {
@@ -112,6 +115,7 @@ final class Library extends SQLiteOpenHelper {
         db.execSQL("CREATE INDEX IF NOT EXISTS artwork_retry ON cache_artwork(retry,item)");
     }
     @Override public void onUpgrade(SQLiteDatabase db,int a,int b) {
+        if(a<9) CachePruning.schema(db);
         if(a<7) artworkQueue(db);
         if(a<5) companionTable(db);
         if(a==5) db.execSQL("ALTER TABLE companion ADD COLUMN companion_visible INTEGER NOT NULL DEFAULT 1");
@@ -157,6 +161,7 @@ final class Library extends SQLiteOpenHelper {
         }
         finally { db.endTransaction(); }
     }
+    synchronized void putSnapshot(JSONArray items,long stamp) {if(cacheRetired)return;SQLiteDatabase db=getWritableDatabase();db.beginTransaction();try{for(int i=0;i<items.length();i++){JSONObject item=items.optJSONObject(i);if(item!=null)pruning.revive(item);}put(items,stamp);db.setTransactionSuccessful();}finally{db.endTransaction();}}
     synchronized void put(JSONObject item) { if(cacheRetired) return;
         SQLiteDatabase db=getWritableDatabase(); db.beginTransaction();
         try { put(db,item,System.currentTimeMillis()); db.setTransactionSuccessful(); }
@@ -172,6 +177,7 @@ final class Library extends SQLiteOpenHelper {
         return putData(db,j,stamp,previous,null);
     }
     private String putData(SQLiteDatabase db,JSONObject j,long stamp,String previous,Set<String> touched) {
+        if(pruning.deleted(j.optString("Id")))return previous;
         boolean genresChanged=true;
         // Short list DTOs must not discard detail metadata already cached.
         try {
@@ -301,7 +307,7 @@ final class Library extends SQLiteOpenHelper {
     synchronized void clearAndRetirePrecache() {
         SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
         try {
-            db.delete("items",null,null);db.delete("genres",null,null);db.delete("members",null,null);db.delete("cache_artwork",null,null);
+            db.delete("cache_removed",null,null);db.delete("items",null,null);db.delete("genres",null,null);db.delete("members",null,null);db.delete("cache_artwork",null,null);
             db.execSQL("DELETE FROM state WHERE key NOT LIKE 'ratings-%' AND key NOT LIKE 'companion-ratings-%'");
             db.setTransactionSuccessful();
         } finally { db.endTransaction(); }
@@ -336,15 +342,18 @@ final class Library extends SQLiteOpenHelper {
     }
     String state(String key) { try(Cursor c=getReadableDatabase().rawQuery("SELECT value FROM state WHERE key=?",new String[]{key})) { return c.moveToFirst()?c.getString(0):""; } }
     synchronized void completeSync(long stamp) { if(cacheRetired) return;
-        getWritableDatabase().delete("items","type IN ('Movie','Series','Season','Episode','BoxSet','Video') AND stamp<?",new String[]{""+stamp});
-        getWritableDatabase().execSQL("DELETE FROM genres WHERE item NOT IN (SELECT id FROM items)");
-        state("lastSync",""+stamp);
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();try {
+            Set<String> obsolete=new HashSet<>();try(Cursor rows=db.rawQuery("SELECT id FROM items WHERE type IN ('Movie','Series','Season','Episode','BoxSet','Video') AND stamp<?",new String[]{""+stamp})){while(rows.moveToNext())obsolete.add(rows.getString(0));}
+            try{pruning.remove(db,obsolete,Long.MAX_VALUE);}catch(JSONException error){throw new IllegalStateException("Invalid cached metadata",error);}
+            db.execSQL("DELETE FROM genres WHERE item NOT IN (SELECT id FROM items)");state("lastSync",""+stamp);db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
     }
     /** Commit a complete metadata baseline and durable artwork work before the slow cover pass. */
     synchronized void checkpointSync(long stamp,String cursor,boolean channels) { if(cacheRetired) return;
         SQLiteDatabase db=getWritableDatabase(); db.beginTransaction();
         try {
             completeSync(stamp);
+            state("cacheDeletionVersion","1");state("cacheDeletionPending","false");state("cacheDeletionAfter","");
             if(!cursor.isEmpty()) {
                 db.execSQL("DELETE FROM cache_artwork WHERE item NOT IN (SELECT id FROM items)");
                 db.execSQL("INSERT OR IGNORE INTO cache_artwork(item,retry) SELECT id,0 FROM items WHERE type!='TvChannel'");
@@ -393,7 +402,7 @@ final class Library extends SQLiteOpenHelper {
                 JSONObject change=changes.getJSONObject(i),item=change.getJSONObject("item"); String id=item.getString("Id"); JSONObject previous=item(id);
                 if(!item.has("ImageTags")) item.put("ImageTags",new JSONObject()); if(!item.has("BackdropImageTags")) item.put("BackdropImageTags",new JSONArray());
                 for(String badgeId:Json.coverTagIds(item)) {db.delete("state","key=?",new String[]{"cover-tags-v2-"+badgeId});db.delete("state","key=?",new String[]{"cover-tag-labels-v1-"+badgeId});}
-                put(db,item,System.currentTimeMillis()); updated.put(id,item); db.delete("members","item=?",new String[]{id});
+                pruning.revive(item);put(db,item,System.currentTimeMillis()); updated.put(id,item); db.delete("members","item=?",new String[]{id});
                 JSONArray roots=change.getJSONArray("libraries"); for(int k=0;k<roots.length();k++) { ContentValues member=new ContentValues(); member.put("library",roots.getString(k)); member.put("item",id); member.put("stamp",System.currentTimeMillis()); db.insertWithOnConflict("members",null,member,SQLiteDatabase.CONFLICT_REPLACE); }
                 if(!"TvChannel".equals(item.optString("Type"))&&(previous==null||!artworkSignature(previous).equals(artworkSignature(item)))) { ContentValues work=new ContentValues(); work.put("item",id); work.put("retry",0); db.insertWithOnConflict("cache_artwork",null,work,SQLiteDatabase.CONFLICT_REPLACE); }
             }

@@ -9,12 +9,13 @@ import java.util.List;
 
 /** Exposes only cached artwork of the current account to the TV launcher. */
 public final class ArtProvider extends ContentProvider {
+    private static final java.util.regex.Pattern COVER=java.util.regex.Pattern.compile("(?:[a-f0-9]{32}_)?[a-f0-9]{64}\\.jpg");
     @Override public boolean onCreate() { return true; }
     @Override public String getType(Uri uri) { return "image/jpeg"; }
     @Override public ParcelFileDescriptor openFile(Uri uri,String mode) throws FileNotFoundException {
         if(!mode.equals("r")) throw new FileNotFoundException("Read only");
         LowfinApp app=(LowfinApp)getContext().getApplicationContext(); List<String> parts=uri.getPathSegments();
-        if(app.account==null||parts.size()!=2||!parts.get(0).equals(app.account.scope())||!parts.get(1).matches("[a-f0-9]{64}\\.jpg")) throw new FileNotFoundException("Artwork unavailable");
+        if(app.account==null||parts.size()!=2||!parts.get(0).equals(app.account.scope())||!COVER.matcher(parts.get(1)).matches()) throw new FileNotFoundException("Artwork unavailable");
         File target=new File(new File(getContext().getFilesDir(),"covers-"+parts.get(0)),parts.get(1));
         if(!target.isFile()) throw new FileNotFoundException("Artwork unavailable");
         return ParcelFileDescriptor.open(target,ParcelFileDescriptor.MODE_READ_ONLY);

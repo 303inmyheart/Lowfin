@@ -23,7 +23,7 @@ public class CacheChangesTest {
             final int[] polls={0};server.setDispatcher(new okhttp3.mockwebserver.Dispatcher(){public okhttp3.mockwebserver.MockResponse dispatch(okhttp3.mockwebserver.RecordedRequest request) {
                 if(request.getRequestUrl().encodedPath().endsWith("/capabilities")) return new okhttp3.mockwebserver.MockResponse().setBody(Json.obj("available",true,"apiVersion",1,"features",Json.arr("incrementalCache")).toString());
                 return new okhttp3.mockwebserver.MockResponse().setBody((polls[0]++==0?batch("after",change(Json.obj("Id","notice","Type","Movie","Name","New title"),"root")):batch("after")).toString());
-            }});server.start();library.put(Json.obj("Id","seed","Type","Movie"));library.state("lastSync","1");library.state("cacheCursor","before");
+            }});server.start();library.put(Json.obj("Id","seed","Type","Movie"));library.state("lastSync","1");library.state("cacheCursor","before");library.state("cacheDeletionVersion","1");
             CompanionApi companion=new CompanionApi(app,new Api(new Account(server.url("/").toString(),"user","token","User","device")),library);
             app.library=library;app.companion=companion;app.settings.edit().putBoolean("autoPrecache",true).putBoolean("companionUpdateToast",true).apply();
             CacheChanges changes=new CacheChanges(app,companion,null);
@@ -89,7 +89,7 @@ public class CacheChangesTest {
     }
     @Test public void EmptyCacheStillNeedsInitialBuildAndBadSubscriptionPreservesCursor() throws Exception {
         assertTrue(CacheChanges.needsBaseline(library));
-        library.state("cacheCursor","before");
+        library.state("cacheCursor","before");library.state("cacheDeletionVersion","1");
         assertThrows(JSONException.class,()->library.subscribeCacheChanges(Json.obj("cursor","","changes",new JSONArray())));
         assertEquals("before",library.state("cacheCursor"));
     }
@@ -103,7 +103,7 @@ public class CacheChangesTest {
         if(installed) server.enqueue(new okhttp3.mockwebserver.MockResponse().setBody(Json.obj("cursor","new-head","reset",true,"changes",new JSONArray()).toString()));
         server.start();
         LowfinApp app=(LowfinApp)RuntimeEnvironment.getApplication();
-        library.put(movie("old")); library.checkpointSync(0,"old-head",false); library.artworkFinished("movie",true); if(missing) library.state("cacheCursor","");
+        library.put(movie("old")); library.checkpointSync(0,"old-head",false);library.state("cacheDeletionVersion","1"); library.artworkFinished("movie",true); if(missing) library.state("cacheCursor","");
         Account account=new Account(server.url("/").toString(),"user","test-token","Test","tv-test");
         CompanionApi companion=new CompanionApi(app,new Api(account),library);
         app.library=library; app.companion=companion; app.settings.edit().putBoolean("autoPrecache",true).apply(); app.playing=true;
@@ -113,7 +113,7 @@ public class CacheChangesTest {
             java.lang.reflect.Field delay=CacheChanges.class.getDeclaredField("notBefore"); delay.setAccessible(true); delay.setLong(changes,0);
             java.lang.reflect.Method tick=CacheChanges.class.getDeclaredMethod("tick"); tick.setAccessible(true); tick.invoke(changes);
             android.content.Intent service=Shadows.shadowOf(app).getNextStartedService();
-            if(installed) { assertNull(service); assertEquals("new-head",library.state("cacheCursor")); assertEquals(0,library.artworkCount()); assertEquals("0",library.state("lastSync")); }
+            if(installed) { assertTrue(library.pruning.pending()); assertNull(service); assertEquals("new-head",library.state("cacheCursor")); assertEquals(0,library.artworkCount()); assertEquals("0",library.state("lastSync")); }
             else { assertNotNull(service); assertEquals(SyncService.class.getName(),service.getComponent().getClassName()); assertEquals("old-head",library.state("cacheCursor")); }
         } finally { changes.close(); server.shutdown(); app.playing=false; }
     }

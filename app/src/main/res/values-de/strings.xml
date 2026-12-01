@@ -493,4 +493,7 @@
     <string name="next_preload_title">Nächste Folge vorladen</string>
     <string name="next_preload_seconds">Vorladeziel</string>
     <string name="next_preload_hint">Anfang und Dateiindex der nächsten Folge vor dem automatischen Wechsel im Speicher vorladen. Ungefähr 15–60 Sekunden, begrenzt auf 32 MB und einen Teil des Videocaches. Ein Player, keine Hintergrund-Dekodierung. Nur direkt abspielbare Dateien. Stoppt, wenn die laufende Folge puffern muss. Bei deaktiviertem Videocache werden keine Mediendaten vorgeladen.</string>
+    <string name="series_playback_title">Serien-Autoplay</string>
+    <string name="series_stop_season">Autoplay am Staffelende stoppen</string>
+    <string name="series_stop_season_hint">Innerhalb der Staffel weiterspielen, vor der nächsten Staffel stoppen. Manuelles Starten bleibt möglich. Mit einem kompatiblen Companion gilt die Auswahl für diesen Benutzer auf allen Lowfin-Geräten, sonst nur auf diesem Gerät.</string>
 </resources>

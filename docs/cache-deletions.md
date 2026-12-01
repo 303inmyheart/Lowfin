@@ -1,0 +1,19 @@
+# Persistent-cache deletions
+
+With Companion incremental caching enabled, Lowfin performs a resumable membership check after a journal reset, an unverified subscription or a history gap. Existing caches get one initial check when upgrading. The Companion already emits durable reset notifications on removals and server restarts, so this needs no new plugin endpoint or version. Ordinary metadata/image events retain their existing incremental path. The companion update also delivers queued updates before a reconciliation boundary and resumes immediately after it instead of skipping to the newest journal head.
+
+Lowfin checks only locally known movie/series/season/episode/box-set/video IDs, in batches of at most 128 (16 during playback). Jellyfin's authenticated `GET /Items` ID filter is scoped to the current user, with images/user-data disabled and box-set collapsing off. Missing IDs additionally require an individual user-item request returning HTTP 404. Errors, timeouts, 401/403/503 responses, missing counts, duplicate/unexpected IDs and incomplete responses never confirm deletions. Each validation request is bounded to eight seconds; leaving the app or changing accounts stops subsequent probes. Network work runs in the existing background cache worker. Normal playback/reporting is untouched.
+
+Progress, removals and cleanup work commit together in the account's SQLite cache. A newer local response is preserved. Minimal ID tombstones prevent older callbacks from resurrecting removed media; confirmed Companion updates and authoritative full baselines can reintroduce the same ID. Successfully collected tombstones retain no media descriptions. Cached genres, memberships, companion resume rows, provider ratings, JSON snapshots and device-local Watch later entries are removed with the media. Active home/library shelves receive removal notifications. No deletion request is sent to Jellyfin.
+
+Artwork cleanup resumes after interruption. New files include the actual image-owner ID before their existing hashed key, so all stored tag/size variants can be removed together. Existing legacy cache files retain their paths and launcher URIs without a download or migration. Known legacy variants can be removed using cached metadata and supported image sizes. Unidentifiable legacy files from older tags are retained rather than guessing ownership; normal cache-limit eviction or explicit cover-cache clearing removes them. Removing an episode does not remove a shared series poster, logo or backdrop. Pending downloads check the persistent deletion fence before committing a file. Inventory counters are updated on successful deletion.
+
+Full metadata sync without Companion uses the same durable removal queue. A successful empty-library check does not restart full precaching endlessly. HTTP failures keep the existing cache and retry later. ID reconciliation verifies presence only; it does not claim to reconstruct metadata changes lost beyond the journal's retention window. That existing history-review flag remains separate.
+
+API contract: [Jellyfin ItemsController](https://raw.githubusercontent.com/jellyfin/jellyfin/v12.4/Jellyfin.Api/Controllers/ItemsController.cs).
+
+## Maintenance cost
+
+Provider-cache cleanup uses primary-key ranges rather than full-table substring scans. A bounded tombstone memo is invalidated on deletes/reintroductions and bypassed within transactions, including rollback paths. Existing databases receive a partial pending-cleanup index when opened; their schema version and media data are retained.
+
+The persistent cleanup queue stores artwork references instead of full cast, overview and playback metadata. Cleanup drains in bounded batches before another long poll. Each worker turn scans the artwork directory at most once; owned-only directories skip legacy hash generation. The launcher provider accepts both validated legacy and owner-prefixed filenames within the current account's cover directory.
