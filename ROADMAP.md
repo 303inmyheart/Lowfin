@@ -2,6 +2,18 @@
 
 Maintain low-end Android TV performance, remote navigation, optional Companion integration, accessible settings and privacy-safe releases. Preserve compatibility, persistent caches and existing playback behavior.
 
+## Next-episode disk preloading (local testing)
+
+- Prefetch bounded file-start and file-index ranges shortly before the next episode, without a second player or decoder.
+- Retain the ended player for compatible automatic handoffs, with source-scoped listeners/calibration and a full-rebuild fallback; preserve completed preloads across resource-pressure notifications.
+- Overlap fresh Companion checks with actual-start metadata/negotiation for fixed-position restarts, while keeping prior reports ordered and normal resume authoritative.
+- Avoid loading-bar flashes on short automatic handoffs while retaining a timed reveal, immediate error/rebuffer feedback and cancellation. Omit only proven unnecessary encoder-cleanup requests.
+- Profile first data, track/format discovery, decoder initialization and render/callback timestamps before changing further buffer or decoder policies.
+- Bypass terminal-outro EOF seeks only with a ready successor and normal stop semantics; preserve post-credit content and measure the complete user-visible transition.
+- Load segments in parallel and handle initial intros from the new prepared timeline, preserving premiere exceptions and cold opens. Measure intro-related network/cache transfers and content readiness separately from the first frame.
+- Preserve verified file lengths across cancelled preloads; repair legacy partial-cache entries on demand and bypass unverified entries without deleting the cache.
+- Verify range reuse, cancellation, cache limits and real episode transitions on low-end devices. Decoder initialization and actual playback negotiation still occur at handoff; gapless playback is not guaranteed.
+
 ## Companion index efficiency (Companion 0.8)
 
 - Reuse unchanged media facts and per-user container summaries; batch native permission-scoped episode queries and update affected parents only.

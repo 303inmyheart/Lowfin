@@ -170,7 +170,10 @@ final class Options {
         section(R.string.settings_group_subtitles);
         toggle("Untertitel standardmäßig aktivieren","defaultSubtitles",false);subtitleLanguage();
         section(R.string.settings_group_completion);
-        toggle("Nächste Folge automatisch","nextEpisode",true);toggle("Intros automatisch überspringen","skipIntro",true);toggle("Outros automatisch überspringen","skipOutro",true);toggle("Intro bei der ersten Folge jeder Staffel behalten","keepSeasonPremiereIntro",false);
+        toggle("Nächste Folge automatisch","nextEpisode",true);toggle(I18n.resource(R.string.next_preload_title),"nextEpisodePreload",true);
+        selection(R.string.next_preload_seconds,"nextEpisodePreloadSeconds",30,new int[]{15,30,60},new String[]{"15 s","30 s","60 s"});
+        content.addView(Ui.text(activity,I18n.resource(R.string.next_preload_hint),12,Ui.MUTED));
+        toggle("Intros automatisch überspringen","skipIntro",true);toggle("Outros automatisch überspringen","skipOutro",true);toggle("Intro bei der ersten Folge jeder Staffel behalten","keepSeasonPremiereIntro",false);
         section(R.string.settings_group_controls);
         number(I18n.resource(R.string.seek_step),"seekSeconds",5,new int[]{5,10,15,30},numbers(new int[]{5,10,15,30}));toggle(I18n.resource(R.string.seek_acceleration),"seekAcceleration",true);
         number("Player-Menü ausblenden · Sekunden","controlsSeconds",5,new int[]{3,5,8,12,30},numbers(new int[]{3,5,8,12,30}));

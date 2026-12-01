@@ -99,6 +99,16 @@ public class CompanionTest {
         assertNull(prepared.session); assertEquals(345000,prepared.position); assertFalse(library.companionAvailable);
         assertEquals(1,server.getRequestCount());
     }
+    @Test public void episodeRestartNeedsIdentityOnlyAndReadsFreshRulesWithoutStartingPlayback() throws Exception {
+        backend=state(7,-1,396000000000L,true);
+        JSONObject identity=Json.obj("Id","movie","Type","Episode");
+        CompanionApi.Prepared first=client.prepare(identity,0,true,false);
+        assertEquals(0,first.position);assertNotNull(first.session);assertEquals(7,first.session.revision);
+        assertEquals(0,starts);assertEquals(0,nativeReports);assertEquals(2,server.getRequestCount());
+        backend=state(8,-1,100000000L,false);
+        CompanionApi.Prepared second=client.prepare(identity,0,true,false);
+        assertEquals(0,second.position);assertEquals(8,second.session.revision);assertEquals(0,starts);assertEquals(3,server.getRequestCount());
+    }
     @Test public void independentResumeRemainsVisibleForAWatchedMovieAndExplicitRestartStartsAtZero() throws Exception {
         backend=state(1,-1,396000000000L,true); library.put(movie());
         CompanionApi.Prepared prepared=client.prepare(movie(),0,false,false);

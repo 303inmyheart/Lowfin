@@ -1,5 +1,25 @@
 # Changelog
 
+## 1.7
+
+- Release Android build 117 after owner testing, with English/German controls, the existing update-compatible signing certificate and diagnostics disabled by default in public builds.
+
+- Preserve the validated full file length before writing speculative cache data, so cancelled next-episode preloads cannot leave playback without duration or seeking. Repair older affected entries with a bounded authenticated one-byte range check; retain cached data and bypass it for that playback if validation is unavailable.
+
+- Fetch segment metadata concurrently and apply active segments immediately on metadata/timeline/READY events. Allow initial intro seeks for preloaded direct-play episodes only after the new source has a real seekable timeline. Retain premiere/manual-skip rules, cold opens and unknown-duration guards; diagnose intro readiness and cache misses separately from the first frame. Use item runtime for approximate intro preloading when source runtime is absent.
+
+- Bypass seek-to-EOF buffering for automatically skipped terminal episode outros when a successor is fully preloaded. Preserve normal native/Companion stop reporting at the equivalent end position, pause the retained player during handoff and keep post-credit content and fallback paths intact. Measure full transitions from the outro/Next action as well as new-source startup.
+
+- Add diagnostics-only numeric startup milestones for first file/cache data, track/format discovery, decoder initialization and actual first-frame rendering versus UI callback delivery. Preserve first-start facts, exclude identifiers/URLs and leave buffering/decoder policies unchanged.
+
+- Hide loading-bar flashes during short automatic, preloaded episode handoffs; reveal after one second if no first frame arrives. Keep immediate error/rebuffer feedback and cancel stale callbacks. Omit redundant encoder cleanup only for positively identified finite local direct-play video files; retain stop reporting and conservative cleanup for other paths.
+
+- Overlap fresh Companion preparation with metadata and PlaybackInfo during actual starts of explicitly restarted, preloaded episodes. Preserve previous-report ordering and authoritative resume decisions, join before playback, and cancel abandoned queued preparation without interrupting reports.
+
+- Retain the single ended player for compatible automatic, preloaded episode transitions. Replace its source without accumulating items or listeners, refresh audio calibration/track selection, and retry once with a fresh player on reuse failure. Preserve completed preloads across resource-pressure notifications while cancelling incomplete downloads. Keep all playback/rebuffer thresholds unchanged.
+
+- Add bounded next-episode disk preloading for direct-play files. Offer 15/30/60-second targets (30 by default), capped at 32 MiB and one eighth of the video cache. Cancel on buffering or resource pressure, validate byte ranges and isolate source revisions. Keep a single player and normal playback reporting.
+
 ## 1.6.1
 
 - Prevent provisional, zero-width and narrow rating measurements from permanently inflating the detail/screen-saver layout. Measure unconstrained rows at their natural width and retain hidden-rating spacing only for the same final width.

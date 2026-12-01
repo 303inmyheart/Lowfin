@@ -490,4 +490,7 @@
     <string name="ts_timing_missing">In den geprüften Daten dieses Transportstreams (bis zu %1$d KiB am Anfang und Ende) sind keine brauchbaren Zeitinformationen verfügbar. Lowfin kann keine verlässliche Laufzeit und Suchpositionen bestimmen.</string>
     <string name="ts_timing_already_started">Dem Transportstream fehlen eine verlässliche Laufzeit und Suchpositionen. Es wurden bereits Mediendaten ausgegeben. Lowfin startet ihn deshalb nicht erneut, um die Zeitstempelsuche zu erweitern.</string>
     <string name="ts_timing_actions">Spulen, Fortsetzen an einer gespeicherten Position und Intro-/Outro-Skip sind in diesem Stream nicht verfügbar. Für einen kompatiblen Serverstream unter Optionen „Über Server abspielen“ wählen. Mit OK lässt sich diese Meldung schließen.</string>
+    <string name="next_preload_title">Nächste Folge vorladen</string>
+    <string name="next_preload_seconds">Vorladeziel</string>
+    <string name="next_preload_hint">Anfang und Dateiindex der nächsten Folge vor dem automatischen Wechsel im Speicher vorladen. Ungefähr 15–60 Sekunden, begrenzt auf 32 MB und einen Teil des Videocaches. Ein Player, keine Hintergrund-Dekodierung. Nur direkt abspielbare Dateien. Stoppt, wenn die laufende Folge puffern muss. Bei deaktiviertem Videocache werden keine Mediendaten vorgeladen.</string>
 </resources>

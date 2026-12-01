@@ -35,16 +35,61 @@ final class VideoCache {
         catch(RuntimeException error) { android.util.Log.w("LowfinPlayer","Video cache preparation postponed: "+error.getClass().getSimpleName()); }
     }
     DataSource.Factory factory(Api api,boolean live,boolean hls) {
+        return factory(api,live,hls,"",null);
+    }
+    static final class ReadStats implements CacheDataSource.EventListener {
+        final java.util.concurrent.atomic.AtomicLong cachedBytes=new java.util.concurrent.atomic.AtomicLong();
+        @Override public void onCachedBytesRead(long cacheSize,long bytes){cachedBytes.addAndGet(bytes);}
+        @Override public void onCacheIgnored(int reason){}
+    }
+    DataSource.Factory factory(Api api,boolean live,boolean hls,String revision,ReadStats stats) {return factory(api,live,hls,revision,stats,true);}
+    DataSource.Factory factory(Api api,boolean live,boolean hls,String revision,ReadStats stats,boolean allowCache) {
         okhttp3.OkHttpClient transport=api.http.newBuilder().callTimeout(0,java.util.concurrent.TimeUnit.MILLISECONDS).readTimeout(30,java.util.concurrent.TimeUnit.SECONDS).build();
         DataSource.Factory authorized=new OkHttpDataSource.Factory(transport).setDefaultRequestProperties(Collections.singletonMap("Authorization",api.authorization()));
         DataSource.Factory anonymous=new OkHttpDataSource.Factory(transport);
         DataSource.Factory upstream=live?()->new LiveAuthSource(api,authorized,anonymous):authorized;
         // Continuous live streams have no stable finite byte ranges. HLS segments do.
         if(live&&!hls) return ()->new ContinuousLiveSource(upstream.createDataSource());
-        SimpleCache storage=cache(); if(storage==null) return upstream; String scope=api.account.scope()+(live?":"+UUID.randomUUID():"");
+        if(!allowCache)return upstream;
+        SimpleCache storage=cache(); if(storage==null) return upstream; String scope=api.account.scope()+(live?":"+UUID.randomUUID():revision.isEmpty()?"":":"+revision);
         CacheDataSource.Factory cached=new CacheDataSource.Factory().setCache(storage).setUpstreamDataSourceFactory(upstream)
             .setCacheKeyFactory(spec->key(scope,spec)).setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
+        if(stats!=null)cached.setEventListener(stats);
         return ()->new RoutingDataSource(upstream,cached,context.getCacheDir());
+    }
+    /** Background-only recovery for older partial entries. Healthy entries cause no HTTP request. */
+    boolean repairLength(Api api,String url,String revision,long expectedSize) {
+        if(revision.isEmpty()||expectedSize<=0)return true;
+        try {
+            SimpleCache storage=cache();if(storage==null)return true;
+            DataSpec spec=new DataSpec.Builder().setUri(url).build();String cacheKey=key(api.account.scope()+":"+revision,spec);
+            long known=ContentMetadata.getContentLength(storage.getContentMetadata(cacheKey));
+            if(known==expectedSize||known<0&&storage.getCachedSpans(cacheKey).isEmpty())return true;
+            HttpUrl parsed=HttpUrl.parse(url);
+            if(parsed==null||!LiveStreams.server(api,url)||!parsed.encodedPath().endsWith("/stream")||!"true".equalsIgnoreCase(parsed.queryParameter("Static")))return false;
+            okhttp3.OkHttpClient transport=api.http.newBuilder().connectTimeout(3,java.util.concurrent.TimeUnit.SECONDS).readTimeout(3,java.util.concurrent.TimeUnit.SECONDS).callTimeout(5,java.util.concurrent.TimeUnit.SECONDS).followRedirects(false).followSslRedirects(false).build();
+            okhttp3.Call call=transport.newCall(api.request(parsed).header("Range","bytes=0-0").get().build());
+            try(okhttp3.Response response=call.execute()) {
+                if(!EpisodePreloader.validRange(response,"bytes=0-0",expectedSize)||response.body()==null){call.cancel();return false;}
+                if(response.body().source().read(new byte[1])!=1){call.cancel();return false;}
+                ContentMetadataMutations mutation=new ContentMetadataMutations();ContentMetadataMutations.setContentLength(mutation,expectedSize);
+                storage.applyContentMetadataMutations(cacheKey,mutation);
+                android.util.Log.i("LowfinPlayer","Video cache length repaired");return true;
+            }
+        }catch(java.io.IOException|RuntimeException unavailable) {
+            android.util.Log.w("LowfinPlayer","Video cache length repair unavailable: "+unavailable.getClass().getSimpleName());return false;
+        }
+    }
+    /** Background-only; never bypass a disabled/full cache to download throwaway data. */
+    synchronized long preloadBudget() {
+        if(cache()==null)return 0;
+        return Math.max(0,Math.min(EpisodePreloadPolicy.MAX_BYTES,Math.min(activeLimit/8,context.getCacheDir().getUsableSpace()-RESERVE_BYTES-EpisodePreloadPolicy.MAX_BYTES)));
+    }
+    synchronized CacheDataSource preloadSource(Api api,String revision) {
+        SimpleCache storage=cache();if(storage==null||revision.isEmpty()||context.getCacheDir().getUsableSpace()<RESERVE_BYTES+EpisodePreloadPolicy.MAX_BYTES)return null;
+        okhttp3.OkHttpClient transport=api.http.newBuilder().callTimeout(0,java.util.concurrent.TimeUnit.MILLISECONDS).build();
+        DataSource.Factory upstream=new OkHttpDataSource.Factory(transport).setDefaultRequestProperties(Collections.singletonMap("Authorization",api.authorization()));
+        return new CacheDataSource.Factory().setCache(storage).setUpstreamDataSourceFactory(upstream).setCacheKeyFactory(spec->key(api.account.scope()+":"+revision,spec)).createDataSource();
     }
     static boolean manifest(String uri) { String path=android.net.Uri.parse(uri).getPath(); return path!=null&&path.toLowerCase(Locale.ROOT).endsWith(".m3u8"); }
     static String key(String scope,DataSpec spec) {
