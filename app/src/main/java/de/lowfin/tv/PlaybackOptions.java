@@ -5,6 +5,11 @@ import org.json.*;
 
 /** Device-local user limits shared by server negotiation and native track selection. */
 final class PlaybackOptions {
+    static final int SPEED_MIN=50,SPEED_MAX=200,SPEED_STEP=5,SPEED_DEFAULT=100;
+    static int speedPercent(SharedPreferences p) {int v=p.getInt("playbackSpeedPercent",SPEED_DEFAULT);return v>=SPEED_MIN&&v<=SPEED_MAX&&v%SPEED_STEP==0?v:SPEED_DEFAULT;}
+    static float speed(SharedPreferences p,boolean live) {return live?1f:speedPercent(p)/100f;}
+    static String speedLabel(int percent) {return java.lang.String.format(java.util.Locale.forLanguageTag(I18n.language()),I18n.resource(R.string.playback_speed_value),percent/100f);}
+    static void applySpeed(androidx.media3.common.Player player,SharedPreferences p,boolean live) {player.setPlaybackParameters(new androidx.media3.common.PlaybackParameters(speed(p,live),1f));}
     static int fps(SharedPreferences p) { int v=p.getInt("videoFps",30);return v==0||v==30||v==60?v:30; }
     static int channels(SharedPreferences p) { if(p.getBoolean("stereo",true)) return 2;int v=p.getInt("audioChannels",6);return v==0||v==2||v==6||v==8?v:6; }
     static int trailerHeight(SharedPreferences p) {int v=p.getInt("trailerHeight",720);return v==0||v==480||v==720||v==1080||v==2160?v:720;}

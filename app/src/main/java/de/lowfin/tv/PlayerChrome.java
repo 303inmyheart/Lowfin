@@ -21,6 +21,7 @@ final class PlayerChrome extends LinearLayout {
     private String endText="";
     private long liveStarted=-1;
     private long duration;
+    private float playbackSpeed=1f;
     private boolean dragging;
     private final java.util.function.LongSupplier wallClock;
     PlayerChrome(Context context,boolean live,boolean episode,Actions actions) { this(context,live,episode,actions,System::currentTimeMillis); }
@@ -80,11 +81,12 @@ final class PlayerChrome extends LinearLayout {
     void update(long position,long buffered,long length,boolean playing,boolean live) {
         duration=length; setText(play,playing?"Ⅱ":"▶"); String playLabel=playing?"Pause":I18n.text("Abspielen");if(!android.text.TextUtils.equals(play.getContentDescription(),playLabel)) play.setContentDescription(playLabel);
         if(live) { long now=android.os.SystemClock.elapsedRealtime(); if(liveStarted<0) liveStarted=now; setText(current,time(now-liveStarted)); setText(remaining,""); timeline.setVisibility(GONE); return; }
-        setText(current,time(position)+" / "+time(length)); setText(remaining,length>0?I18n.text("Ende um ")+endTime(wallClock.getAsLong()+Math.max(0,length-position)):"");
+        setText(current,time(position)+" / "+time(length)); setText(remaining,length>0?I18n.text("Ende um ")+endTime(wallClock.getAsLong()+Math.round(Math.max(0,length-position)/(double)playbackSpeed)):"");
         if(!dragging) timeline.setProgress(length>0?(int)Math.min(10000,position*10000/length):0);
         timeline.setSecondaryProgress(length>0?(int)Math.min(10000,buffered*10000/length):0);
     }
     void resetLiveClock() { liveStarted=android.os.SystemClock.elapsedRealtime(); }
+    void setPlaybackSpeed(float speed) {playbackSpeed=Float.isFinite(speed)&&speed>0?speed:1f;}
     void preview(long position,long length,long step,boolean playing) { update(position,position,length,playing,false); current.setText(time(position)+" / "+time(length)+" · ±"+step/1000+" s"); }
     private static void setText(TextView view,String text) { if(!android.text.TextUtils.equals(view.getText(),text)) view.setText(text); }
     private String endTime(long millis) {

@@ -386,7 +386,9 @@ public final class PlayerActivity extends Activity {
         DefaultMediaSourceFactory mediaSources=new DefaultMediaSourceFactory(data,extractors).setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(6));
         if(!reused)player=new ExoPlayer.Builder(this,LocalPlayback.renderers(this,audioLevelerStereo,audioLeveler).setExtensionRendererMode(live||audioLeveler!=null?DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON:DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)).setMediaSourceFactory(mediaSources).setLoadControl(new AdaptiveLoadControl(this,live)).build();
         playerProfile=profile;
-        if(reused) {player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().clearOverrides().build());player.setPlaybackParameters(PlaybackParameters.DEFAULT);player.setRepeatMode(Player.REPEAT_MODE_OFF);player.setShuffleModeEnabled(false);player.setVolume(1f);}
+        if(reused) {player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().clearOverrides().build());player.setRepeatMode(Player.REPEAT_MODE_OFF);player.setShuffleModeEnabled(false);player.setVolume(1f);}
+        PlaybackOptions.applySpeed(player,app.settings,live);
+        chrome.setPlaybackSpeed(player.getPlaybackParameters().speed);
         denoiseActive=!denoiseDisabled&&DenoisePolicy.allowed(app.settings.getBoolean("videoDenoise",false),live,source);
         if(denoiseActive) try { player.setVideoEffects(Collections.singletonList(new DenoiseEffect())); }
         catch(RuntimeException error) { denoiseActive=false;denoiseDisabled=true;android.util.Log.w("LowfinPlayer","Noise reduction setup unavailable");player.release();player=null;prepare(url,hls,position,g,data);return; }
@@ -436,6 +438,7 @@ public final class PlayerActivity extends Activity {
         };
         player.addAnalyticsListener(playbackAnalytics);
         playbackListener=new Player.Listener() {
+            @Override public void onPlaybackParametersChanged(PlaybackParameters parameters) {if(g==generation&&!released)chrome.setPlaybackSpeed(parameters.speed);}
             @Override public void onTimelineChanged(Timeline timeline,int reason){if(g==generation&&!released){tryOpeningIntro(g);applyReadySegments(g);}}
             @Override public void onPlayWhenReadyChanged(boolean playWhenReady,int reason) {
                 if(g==generation&&!released) denoiseReadySince=playWhenReady&&player.getPlaybackState()==Player.STATE_READY?SystemClock.elapsedRealtime():0;

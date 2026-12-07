@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="playback_speed">Globale Wiedergabegeschwindigkeit</string>
+    <string name="playback_speed_value">%1$.2f×</string>
+    <string name="playback_speed_hint">Gilt für Filme, Folgen und Trailer auf diesem Gerät, auch bei Autoplay. Die Tonhöhe bleibt gleich. Live-TV läuft immer mit normaler Geschwindigkeit.</string>
     <string name="video_fps">Maximale Video-Bildrate</string>
     <string name="audio_channels">Maximale Audiokanäle</string>
     <string name="audio_channels_hint">Aktiver Stereo-Downmix hat Vorrang. Automatisch nutzt die Gerätefähigkeiten; Formate hängen weiterhin von Gerät und Stream ab.</string>

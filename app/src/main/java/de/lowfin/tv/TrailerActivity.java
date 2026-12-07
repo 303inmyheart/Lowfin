@@ -49,9 +49,12 @@ public final class TrailerActivity extends Activity {
         OkHttpDataSource.Factory http=new OkHttpDataSource.Factory(new OkHttpClient()).setUserAgent(YouTubeStreams.USER_AGENT)
             .setDefaultRequestProperties(Collections.singletonMap("Referer","https://www.youtube.com/"));
         player=new ExoPlayer.Builder(this).setMediaSourceFactory(new DefaultMediaSourceFactory(http)).build(); video.setPlayer(player);
+        PlaybackOptions.applySpeed(player,app.settings,false);
+        chrome.setPlaybackSpeed(player.getPlaybackParameters().speed);
         int trailerHeight=PlaybackOptions.trailerHeight(app.settings);
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setMaxVideoSize(trailerHeight==0?Integer.MAX_VALUE:trailerHeight==480?854:PlaybackPolicy.width(trailerHeight),trailerHeight==0?Integer.MAX_VALUE:trailerHeight).setPreferredVideoMimeType(MimeTypes.VIDEO_H264).build());
         player.addListener(new Player.Listener() {
+            @Override public void onPlaybackParametersChanged(PlaybackParameters parameters) {if(!destroyed)chrome.setPlaybackSpeed(parameters.speed);}
             @Override public void onPlaybackStateChanged(int state) { if(state==Player.STATE_ENDED) { finish(); return; } buffer.setVisibility(state==Player.STATE_BUFFERING?View.VISIBLE:View.GONE); status.setText(state==Player.STATE_BUFFERING?I18n.text("Trailer wird gepuffert …"):state==Player.STATE_ENDED?I18n.text("Trailer beendet"):""); if(state==Player.STATE_READY) showChrome(true); }
             @Override public void onPlayerError(PlaybackException error) { buffer.setVisibility(View.GONE); status.setText(I18n.text("YouTube konnte nicht geladen werden")); showChrome(true); }
         });

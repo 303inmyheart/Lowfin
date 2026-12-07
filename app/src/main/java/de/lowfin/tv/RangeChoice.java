@@ -6,16 +6,20 @@ import android.graphics.Rect;
 import android.view.*;
 import android.widget.*;
 import java.util.function.IntConsumer;
+import java.util.function.IntFunction;
 
 /** Native integer slider: exact single presses, bounded acceleration for sustained remote input. */
 final class RangeChoice {
     static AlertDialog show(Activity activity,String title,int minimum,int maximum,int current,IntConsumer save) {
+        return show(activity,title,minimum,maximum,current,Integer::toString,save);
+    }
+    static AlertDialog show(Activity activity,String title,int minimum,int maximum,int current,IntFunction<String> format,IntConsumer save) {
         LinearLayout content=Ui.column(activity);content.setPadding(Ui.dp(activity,8),0,Ui.dp(activity,8),0);
-        TextView value=Ui.title(activity,""+Math.max(minimum,Math.min(maximum,current)),22);value.setGravity(Gravity.CENTER);content.addView(value);
-        Slider slider=new Slider(activity);slider.setMin(minimum);slider.setMax(maximum);slider.setProgress(current);slider.setKeyProgressIncrement(1);slider.setPadding(Ui.dp(activity,14),Ui.dp(activity,10),Ui.dp(activity,14),Ui.dp(activity,10));slider.setContentDescription(title+": "+slider.getProgress());
+        TextView value=Ui.title(activity,format.apply(Math.max(minimum,Math.min(maximum,current))),22);value.setGravity(Gravity.CENTER);content.addView(value);
+        Slider slider=new Slider(activity);slider.setMin(minimum);slider.setMax(maximum);slider.setProgress(current);slider.setKeyProgressIncrement(1);slider.setPadding(Ui.dp(activity,14),Ui.dp(activity,10),Ui.dp(activity,14),Ui.dp(activity,10));slider.setContentDescription(title+": "+format.apply(slider.getProgress()));
         Accent.bind(slider,(view,color)->{SeekBar seek=(SeekBar)view;seek.setProgressTintList(android.content.res.ColorStateList.valueOf(color));seek.setThumbTintList(android.content.res.ColorStateList.valueOf(color));});content.addView(slider,new LinearLayout.LayoutParams(-1,Ui.dp(activity,44)));
-        LinearLayout limits=Ui.row(activity);limits.setPadding(Ui.dp(activity,14),0,Ui.dp(activity,14),0);TextView low=Ui.text(activity,""+minimum,12,Ui.MUTED),high=Ui.text(activity,""+maximum,12,Ui.MUTED);high.setGravity(Gravity.END);limits.addView(low,new LinearLayout.LayoutParams(0,-2,1));limits.addView(high,new LinearLayout.LayoutParams(0,-2,1));content.addView(limits);
-        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar seek,int progress,boolean fromUser){value.setText(""+progress);seek.setContentDescription(title+": "+progress);}public void onStartTrackingTouch(SeekBar seek){}public void onStopTrackingTouch(SeekBar seek){}});
+        LinearLayout limits=Ui.row(activity);limits.setPadding(Ui.dp(activity,14),0,Ui.dp(activity,14),0);TextView low=Ui.text(activity,format.apply(minimum),12,Ui.MUTED),high=Ui.text(activity,format.apply(maximum),12,Ui.MUTED);high.setGravity(Gravity.END);limits.addView(low,new LinearLayout.LayoutParams(0,-2,1));limits.addView(high,new LinearLayout.LayoutParams(0,-2,1));content.addView(limits);
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){public void onProgressChanged(SeekBar seek,int progress,boolean fromUser){value.setText(format.apply(progress));seek.setContentDescription(title+": "+format.apply(progress));}public void onStartTrackingTouch(SeekBar seek){}public void onStopTrackingTouch(SeekBar seek){}});
         AlertDialog dialog=LowfinDialog.builder(activity).setTitle(title).setView(content).setPositiveButton(I18n.text("Speichern"),(d,w)->save.accept(slider.getProgress())).setNegativeButton(I18n.text("Abbrechen"),null).create();dialog.setOnShowListener(ignored->slider.requestFocus());dialog.show();return dialog;
     }
     static final class Slider extends SeekBar {

@@ -38,6 +38,16 @@ public class PlayerChromeTest {
     private void layout() {
         View root=activity.get().getWindow().getDecorView(); root.measure(View.MeasureSpec.makeMeasureSpec(1280,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(720,View.MeasureSpec.EXACTLY)); root.layout(0,0,1280,720);
     }
+    @Test public void endTimeAccountsForPlaybackSpeedAndPausedClockStillAdvances() {
+        java.util.TimeZone original=java.util.TimeZone.getDefault();java.util.concurrent.atomic.AtomicLong now=new java.util.concurrent.atomic.AtomicLong(0);
+        try {
+            java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"));setup(false,now::get);
+            chrome.setPlaybackSpeed(2f);chrome.update(600000,700000,4200000,true,false);assertTrue(chrome.remaining.getText().toString().endsWith("00:30"));
+            now.set(60000);chrome.update(600000,700000,4200000,false,false);assertTrue(chrome.remaining.getText().toString().endsWith("00:31"));
+            chrome.setPlaybackSpeed(.5f);chrome.update(600000,700000,4200000,true,false);assertTrue(chrome.remaining.getText().toString().endsWith("02:01"));
+            chrome.setPlaybackSpeed(Float.NaN);chrome.update(600000,700000,4200000,true,false);assertTrue(chrome.remaining.getText().toString().endsWith("01:01"));
+        }finally {java.util.TimeZone.setDefault(original);}
+    }
     @Test public void unchangedTicksDoNotRewriteLabelsButPauseAndTimezoneChangesRemainLive() {
         java.util.TimeZone original=java.util.TimeZone.getDefault();java.util.concurrent.atomic.AtomicLong now=new java.util.concurrent.atomic.AtomicLong(0);
         try { java.util.TimeZone.setDefault(java.util.TimeZone.getTimeZone("UTC"));setup(false,now::get);chrome.update(60000,120000,3600000,false,false);

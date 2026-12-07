@@ -61,4 +61,18 @@ public class EpisodePlayerReuseTest {
             Shadows.shadowOf(Looper.getMainLooper()).idle();assertEquals(0,retired.get());
         }finally{player.release();}
     }
+    @Test public void globalSpeedAndPitchSurviveRepeatedEpisodeHandoffsAndLiveTvResetsOnlyThePlayer() {
+        SharedPreferences settings=RuntimeEnvironment.getApplication().getSharedPreferences("speed-reuse",0);settings.edit().clear().putInt("playbackSpeedPercent",150).commit();
+        ExoPlayer player=new ExoPlayer.Builder(RuntimeEnvironment.getApplication()).build();
+        DefaultMediaSourceFactory sources=new DefaultMediaSourceFactory(()->new ByteArrayDataSource(new byte[0]),new DefaultExtractorsFactory());
+        try {
+            for(int i=0;i<3;i++) {
+                PlaybackOptions.applySpeed(player,settings,false);EpisodePlayerReuse.replace(player,sources,MediaItem.fromUri("https://example.invalid/episode-"+i+".mp4"),0);
+                assertEquals(1.5f,player.getPlaybackParameters().speed,0);assertEquals(1f,player.getPlaybackParameters().pitch,0);assertEquals(1,player.getMediaItemCount());
+            }
+            PlaybackOptions.applySpeed(player,settings,true);assertEquals(1f,player.getPlaybackParameters().speed,0);assertEquals(150,PlaybackOptions.speedPercent(settings));
+            PlaybackOptions.applySpeed(player,settings,false);assertEquals(1.5f,player.getPlaybackParameters().speed,0);
+            settings.edit().putInt("playbackSpeedPercent",75).commit();PlaybackOptions.applySpeed(player,settings,false);assertEquals(.75f,player.getPlaybackParameters().speed,0);assertEquals(1f,player.getPlaybackParameters().pitch,0);
+        }finally {player.release();settings.edit().clear().commit();}
+    }
 }

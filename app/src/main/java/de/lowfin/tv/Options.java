@@ -153,6 +153,8 @@ final class Options {
     void playback() {playback(null);}
     void playback(Runnable videoCacheChoice) {
         section(R.string.settings_group_video);
+        button(I18n.resource(R.string.playback_speed)+": "+PlaybackOptions.speedLabel(PlaybackOptions.speedPercent(app.settings)),()->RangeChoice.show(activity,I18n.resource(R.string.playback_speed),PlaybackOptions.SPEED_MIN/PlaybackOptions.SPEED_STEP,PlaybackOptions.SPEED_MAX/PlaybackOptions.SPEED_STEP,PlaybackOptions.speedPercent(app.settings)/PlaybackOptions.SPEED_STEP,value->PlaybackOptions.speedLabel(value*PlaybackOptions.SPEED_STEP),value->{app.settings.edit().putInt("playbackSpeedPercent",value*PlaybackOptions.SPEED_STEP).apply();reload.run();}));
+        content.addView(Ui.text(activity,I18n.resource(R.string.playback_speed_hint),12,Ui.MUTED));
         button(I18n.text("Auflösung: ")+app.settings.getInt("height",720)+"p",()->LowfinDialog.builder(activity).setTitle(I18n.text("Maximale Auflösung")).setItems(new String[]{I18n.text("720p · HD, empfohlen"),"1080p · Full HD","2160p · 4K UHD"},(d,w)->{app.settings.edit().putInt("height",new int[]{720,1080,2160}[w]).apply();reload.run();}).show());
         button("Bitrate: "+app.settings.getInt("bitrate",4000000)/1000000+" Mbit/s",()->LowfinDialog.builder(activity).setTitle(I18n.text("Maximale Bitrate")).setItems(new String[]{"2 Mbit/s","4 Mbit/s","6 Mbit/s","8 Mbit/s","16 Mbit/s","25 Mbit/s","40 Mbit/s","60 Mbit/s"},(d,w)->{app.settings.edit().putInt("bitrate",new int[]{2000000,4000000,6000000,8000000,16000000,25000000,40000000,60000000}[w]).apply();reload.run();}).show());
         selection(R.string.video_fps,"videoFps",30,new int[]{0,30,60},new String[]{I18n.text("Original / automatisch"),"30 FPS","60 FPS"});

@@ -1,5 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="playback_speed">Global playback speed</string>
+    <string name="playback_speed_value">%1$.2f×</string>
+    <string name="playback_speed_hint">Applies to movies, episodes and trailers on this device, including autoplay. Pitch stays unchanged. Live TV always uses normal speed.</string>
     <string name="video_fps">Maximum video frame rate</string>
     <string name="audio_channels">Maximum audio channels</string>
     <string name="audio_channels_hint">Stereo downmix takes priority when enabled. Automatic uses device capabilities; formats still depend on the device and stream.</string>

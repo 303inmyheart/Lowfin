@@ -11,6 +11,13 @@ public class PlaybackOptionsTest {
     private SharedPreferences p;
     @Before public void setup() {p=RuntimeEnvironment.getApplication().getSharedPreferences("playback-options-test",0);p.edit().clear().commit();}
     private JSONObject request() {return PlaybackPolicy.request("user",720,4000000,false,true,0,-1,-1,null,false);}
+    @Test public void globalSpeedDefaultsToNormalAndRejectsUnsupportedSavedValues() {
+        assertEquals(100,PlaybackOptions.speedPercent(p));assertEquals(1f,PlaybackOptions.speed(p,false),0);
+        for(int percent:new int[]{50,75,100,105,125,150,175,200}) {
+            p.edit().putInt("playbackSpeedPercent",percent).commit();assertEquals(percent/100f,PlaybackOptions.speed(p,false),.0001f);assertEquals(1f,PlaybackOptions.speed(p,true),0);
+        }
+        for(int invalid:new int[]{-1,0,49,51,201,Integer.MAX_VALUE}) {p.edit().putInt("playbackSpeedPercent",invalid).commit();assertEquals(1f,PlaybackOptions.speed(p,false),0);}
+    }
     @Test public void defaultsAndStereoOverrideArePreserved() throws Exception {
         assertEquals(30,PlaybackOptions.fps(p));assertEquals(720,PlaybackOptions.trailerHeight(p));
         p.edit().putInt("audioChannels",8).commit();JSONObject r=request();PlaybackOptions.negotiate(r,p);assertEquals(2,r.getInt("MaxAudioChannels"));

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.7.2
+
+- Add a device-wide playback-speed setting from 0.50× to 2.00×, with pitch preservation and speed-aware end-time estimates. Apply it to movies, episodes and trailers, including automatic episode transitions; keep Live TV at normal speed.
+
 ## 1.7.1
 
 - Add a per-series option to stop autoplay at season boundaries. Share choices across devices with Companion, with local fallback; manual episode selection remains available.
