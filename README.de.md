@@ -33,7 +33,7 @@ Nativer Jellyfin-Client für schwache **Android-TV-, Google-TV- und Fire-TV-Ger�
 2. Auf den Fernseher kopieren und mit einem Dateimanager installieren. Falls Android danach fragt, die Installation aus dieser Quelle erlauben.
 3. Lowfin öffnen und Jellyfin-Serveradresse sowie Konto eingeben. Beim ersten Einrichten auswählen, ob die Bibliothek vorgeladen werden soll.
 
-Unter **Einstellungen → App-Updates** sind tägliche oder manuelle Prüfungen und der Release-Changelog verfügbar. Lowfin benachrichtigt zunächst; Download und Installation startest du selbst. Updates behalten die App-Daten und benötigen dieselbe Signatur.
+Unter **Einstellungen → App-Updates** prüft Lowfin beim Öffnen höchstens einmal pro Stunde oder auf manuelle Anforderung; dort steht auch der Release-Changelog. Lowfin benachrichtigt zunächst; Download und Installation startest du selbst. Updates behalten die App-Daten und benötigen dieselbe Signatur.
 
 ## Screenshots
 

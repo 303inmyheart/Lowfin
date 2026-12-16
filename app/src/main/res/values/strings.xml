@@ -375,9 +375,8 @@
     <string name="diagnostics_clear">Clear recording</string>
     <string name="diagnostics_cleared">Diagnostic recording cleared</string>
     <string name="updates_title">App updates</string>
-    <string name="updates_daily">Check GitHub every 24 hours</string>
     <string name="updates_notify">Notify when an update is available</string>
-    <string name="updates_hint">Automatic checks only notify. Start downloads and installation here yourself. Android may ask for installation confirmation. Scheduled checks can be delayed by the system.</string>
+    <string name="updates_hint">Lowfin checks when opened, at most once per hour, or when you choose Check now. GitHub retry delays also apply to manual checks. Downloads and installation remain manual.</string>
     <string name="updates_installed">Installed:</string>
     <string name="updates_latest">Latest release:</string>
     <string name="updates_last_check">Last successful check:</string>
@@ -504,4 +503,5 @@
     <string name="account_saved_use">Use a saved account</string>
     <string name="account_show_server">Show server address</string>
     <string name="account_hide_server">Hide server address</string>
+    <string name="updates_retry_countdown">GitHub API limit reached. Check again in %1$s.</string>
 </resources>

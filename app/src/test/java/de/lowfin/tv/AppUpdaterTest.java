@@ -58,8 +58,23 @@ public class AppUpdaterTest {
         server.enqueue(new MockResponse().setBody(release(FUTURE_CODE).toString()));updater.check(false,null);await();assertEquals(AppUpdater.State.AVAILABLE,updater.state());assertFalse(updater.apk.exists());assertEquals(1,server.getRequestCount());assertTrue(app.getPackageManager().getPackageInstaller().getMySessions().isEmpty());assertEquals(FUTURE_CODE,updater.release().versionCode);
         assertNull(server.takeRequest().getHeader("Authorization"));updater.check(false,null);await();assertEquals(1,server.getRequestCount());
     }
-    @Test public void dailyJobIsPersistedNetworkBoundAndCanBeDisabledWithoutResettingItsInterval() {
-        updater.schedule();JobScheduler jobs=(JobScheduler)app.getSystemService(Context.JOB_SCHEDULER_SERVICE);JobInfo first=jobs.getPendingJob(AppUpdater.JOB_ID);assertNotNull(first);assertTrue(first.isPeriodic());assertTrue(first.isPersisted());assertEquals(AppUpdater.INTERVAL,first.getIntervalMillis());assertEquals(JobInfo.NETWORK_TYPE_ANY,first.getNetworkType());updater.schedule();assertSame(first,jobs.getPendingJob(AppUpdater.JOB_ID));app.settings.edit().putBoolean("updateCheck",false).commit();updater.schedule();assertNull(jobs.getPendingJob(AppUpdater.JOB_ID));
+    @Test public void startupCancelsLegacyBackgroundJobWithoutSchedulingAnother() {
+        JobScheduler jobs=(JobScheduler)app.getSystemService(Context.JOB_SCHEDULER_SERVICE);
+        jobs.schedule(new JobInfo.Builder(AppUpdater.JOB_ID,new ComponentName(app.getPackageName(),"de.lowfin.tv.UpdateJob")).setPeriodic(86400000L).build());
+        updater.cancelLegacyJob();assertNull(jobs.getPendingJob(AppUpdater.JOB_ID));
+    }
+    @Test public void failedAttemptsAreThrottledForAnHourAcrossRestartsButManualChecksRemainAvailable() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(500));updater.check(false,null);await();assertEquals(AppUpdater.State.ERROR,updater.state());assertTrue(updater.prefs.getLong("lastAttempt",0)>0);
+        updater.close();updater=new AppUpdater(app,new OkHttpClient.Builder().callTimeout(3,TimeUnit.SECONDS).build(),server.url("/latest"));
+        updater.check(false,null);await();assertEquals(1,server.getRequestCount());
+        check(FUTURE_CODE);assertEquals(2,server.getRequestCount());
+        updater.check(false,null);await();assertEquals(2,server.getRequestCount());
+        updater.prefs.edit().putLong("lastAttempt",System.currentTimeMillis()-AppUpdater.INTERVAL-1).commit();server.enqueue(new MockResponse().setBody(release(FUTURE_CODE).toString()));updater.check(false,null);await();assertEquals(3,server.getRequestCount());
+    }
+    @Test public void manualChecksRespectGithubRetryDelayAndRecoverAfterExpiry() throws Exception {
+        server.enqueue(new MockResponse().setResponseCode(403).setHeader("X-RateLimit-Remaining","0").setHeader("Retry-After","3600"));updater.check(true,null);await();assertEquals(AppUpdater.State.RATE_LIMIT,updater.state());
+        updater.check(true,null);await();updater.check(false,null);await();assertEquals(1,server.getRequestCount());
+        updater.prefs.edit().putLong("rateLimitUntil",System.currentTimeMillis()-1).commit();check(FUTURE_CODE);assertEquals(2,server.getRequestCount());assertEquals(AppUpdater.State.AVAILABLE,updater.state());assertFalse(updater.prefs.contains("rateLimitUntil"));
     }
     @Test public void conditionalCheckKeepsCachedChangelogAndNetworkFailureDoesNotEraseIt() throws Exception {
         check(FUTURE_CODE);String notes=updater.release().notes;server.enqueue(new MockResponse().setResponseCode(304));updater.check(true,null);await();server.takeRequest();assertEquals("release-1",server.takeRequest().getHeader("If-None-Match"));assertEquals(notes,updater.release().notes);

@@ -742,7 +742,8 @@ public class TvUiTest {
         app.setAccount(new Account(server.url("/").toString(),"user","token","Demo User","device"));app.library.state("lastSync",""+System.currentTimeMillis());activity=Robolectric.buildActivity(MainActivity.class).setup();View root=activity.get().findViewById(android.R.id.content);
         findButton(root,"Einstellungen").performClick();layout();Button entry=findButton(root,"App-Updates");assertNotNull(entry);entry.requestFocus();entry.performClick();layout();
         assertNotNull(findButton(root,"Jetzt prüfen"));assertNotNull(findButton(root,"Update herunterladen"));assertNotNull(findButton(root,"Heruntergeladenes Update installieren"));assertNotNull(findText(root,"Changelog der Veröffentlichung"));
-        SettingSwitch daily=(SettingSwitch)find(root,view->view instanceof SettingSwitch&&((SettingSwitch)view).getText().toString().equals("GitHub alle 24 Stunden prüfen"));assertNotNull(daily);daily.requestFocus();daily.performClick();assertFalse(app.settings.getBoolean("updateCheck",true));assertTrue(daily.hasFocus());daily.performClick();assertTrue(app.settings.getBoolean("updateCheck",false));
+        assertNull(find(root,view->view instanceof SettingSwitch&&((SettingSwitch)view).getText().toString().equals("GitHub alle 24 Stunden prüfen")));
+        assertNotNull(findText(root,I18n.resource(R.string.updates_hint)));
         activity.get().onBackPressed();layout();assertTrue(findButton(root,"App-Updates").hasFocus());
         activity.newIntent(new android.content.Intent(activity.get(),MainActivity.class).setAction(AppUpdater.OPEN));layout();assertNotNull(findButton(root,"Jetzt prüfen"));assertFalse(AppUpdater.OPEN.equals(activity.get().getIntent().getAction()));
     }

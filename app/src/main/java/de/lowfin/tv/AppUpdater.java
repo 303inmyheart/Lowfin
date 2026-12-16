@@ -14,10 +14,10 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-/** Daily checks only notify. APK download and installation require separate explicit user actions. */
+/** Startup checks are attempted at most hourly; checks only notify. APK download and installation require separate explicit user actions. */
 final class AppUpdater implements AutoCloseable {
     static final int JOB_ID=4202,NOTICE_ID=4202;
-    static final long INTERVAL=24*60*60*1000L;
+    static final long INTERVAL=60*60*1000L;
     static final String OPEN="de.lowfin.tv.OPEN_UPDATER",CHANNEL="lowfin-updates";
     enum State {
         UNCHECKED(R.string.updates_unchecked),CHECKING(R.string.updates_checking),CURRENT(R.string.updates_current),AVAILABLE(R.string.updates_available),DOWNLOADING(R.string.updates_downloading),READY(R.string.updates_ready),INSTALLING(R.string.updates_installing),INSTALL_PERMISSION(R.string.updates_install_permission),CONFIRM(R.string.updates_confirm),ERROR(R.string.updates_error),RATE_LIMIT(R.string.updates_rate_limit),REJECTED(R.string.updates_rejected);
@@ -52,13 +52,12 @@ final class AppUpdater implements AutoCloseable {
     boolean busy() {return busy.get();}
     boolean ready() {return ready;}
     long lastCheck() {return prefs.getLong("lastCheck",0);}
+    long retryAt() {return prefs.getLong("rateLimitUntil",0);}
     Subscription listen(Runnable callback) {synchronized(listeners) {listeners.add(callback);}return ()->{synchronized(listeners) {listeners.remove(callback);}};}
     private void changed() {List<Runnable> copy;synchronized(listeners) {copy=new ArrayList<>(listeners);}main.post(()-> {for(Runnable callback:copy)callback.run();});}
     private void state(State value) {state=value;changed();}
-    void schedule() {
-        JobScheduler jobs=(JobScheduler)app.getSystemService(Context.JOB_SCHEDULER_SERVICE);
-        if(!app.settings.getBoolean("updateCheck",true)) {jobs.cancel(JOB_ID);return;}
-        if(jobs.getPendingJob(JOB_ID)==null)jobs.schedule(new JobInfo.Builder(JOB_ID,new ComponentName(app,UpdateJob.class)).setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY).setPeriodic(INTERVAL).setPersisted(true).build());
+    void cancelLegacyJob() {
+        ((JobScheduler)app.getSystemService(Context.JOB_SCHEDULER_SERVICE)).cancel(JOB_ID);
     }
     private static JSONObject json(Response response,int limit) throws Exception {
         if(response.body()==null)throw new IOException("No response");ByteArrayOutputStream out=new ByteArrayOutputStream();byte[] buffer=new byte[8192];int count;
@@ -70,20 +69,23 @@ final class AppUpdater implements AutoCloseable {
         if(etag!=null&&!etag.isEmpty())request.header("If-None-Match",etag);
         call=http.newCall(request.build());return call.execute();
     }
-    void check(boolean force,Runnable done) {
+    synchronized void check(boolean force,Runnable done) {
         if(state==State.INSTALLING||state==State.CONFIRM) {if(done!=null)main.post(done);return;}
-        long now=System.currentTimeMillis(),last=lastCheck();
+        long now=System.currentTimeMillis(),last=prefs.getLong("lastAttempt",lastCheck());
         long limitedUntil=prefs.getLong("rateLimitUntil",0);
-        if(!force&&now<limitedUntil) {state(State.RATE_LIMIT);showRateLimit(limitedUntil);if(done!=null)main.post(done);return;}
-        if(!force&&(!app.settings.getBoolean("updateCheck",true)||now>=last&&now-last<INTERVAL)) {if(done!=null)main.post(done);return;}
+        if(now<limitedUntil) {state(State.RATE_LIMIT);showRateLimit(limitedUntil);if(done!=null)main.post(done);return;}
+        if(!force&&last>0&&(now<last||now-last<INTERVAL)) {if(done!=null)main.post(done);return;}
         if(!busy.compareAndSet(false,true)) {if(done!=null)main.post(done);return;}
+        // Persist every attempt before sending a request, including ones that fail.
+        if(!prefs.edit().putLong("lastAttempt",now).commit()){busy.set(false);state(State.ERROR);if(done!=null)main.post(done);return;}
         state(State.CHECKING);
         worker.execute(()-> {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
             try(Response response=get(endpoint,prefs.getString("etag",""))) {
                 if(rateLimited(response)) {
-                    long retryAt=rateLimitRetryAt(response,System.currentTimeMillis());
-                    prefs.edit().putLong("rateLimitUntil",retryAt).apply();
+                    int failures=Math.min(5,prefs.getInt("rateLimitFailures",0)+1);
+                    long retryAt=rateLimitRetryAt(response,System.currentTimeMillis(),15*60*1000L*(1L<<(failures-1)));
+                    prefs.edit().putLong("rateLimitUntil",retryAt).putInt("rateLimitFailures",failures).apply();
                     state(State.RATE_LIMIT);
                     showRateLimit(retryAt);
                     return;
@@ -97,7 +99,7 @@ final class AppUpdater implements AutoCloseable {
                 boolean same=release!=null&&release.identity().equals(next.identity());release=next;
                 if(!same) {ready=false;prefs.edit().remove("readyAsset").remove("readyCode").apply();}
                 prefs.edit().putString("release",next.json().toString()).putString("etag",response.header("ETag",response.code()==304?prefs.getString("etag",""):"")).putLong("lastCheck",System.currentTimeMillis()).apply();
-                prefs.edit().remove("rateLimitUntil").apply();
+                prefs.edit().remove("rateLimitUntil").remove("rateLimitFailures").apply();
                 state(ready?State.READY:next.newer(BuildConfig.VERSION_CODE,BuildConfig.VERSION_NAME)?State.AVAILABLE:State.CURRENT);notifyRelease();
             } catch(Exception error) {state(State.ERROR);}finally {call=null;busy.set(false);changed();if(done!=null)main.post(done);}
         });
@@ -109,13 +111,11 @@ final class AppUpdater implements AutoCloseable {
         try {String body=response.peekBody(8192).string().toLowerCase(Locale.ROOT);return body.contains("rate limit")||body.contains("secondary rate");}
         catch(IOException ignored) {return false;}
     }
-    private static long rateLimitRetryAt(Response response,long now) {
-        long delay=15*60*1000L;
-        try {String retry=response.header("Retry-After");if(retry!=null)delay=Math.multiplyExact(Long.parseLong(retry.trim()),1000L);}
-        catch(Exception ignored) { }
-        if(response.header("Retry-After")==null)try {String reset=response.header("X-RateLimit-Reset");if(reset!=null)delay=Math.subtractExact(Math.multiplyExact(Long.parseLong(reset.trim()),1000L),now);}
-        catch(Exception ignored) { }
-        return now+Math.max(60*1000L,Math.min(24*60*60*1000L,delay));
+    private static long rateLimitRetryAt(Response response,long now,long fallback) {
+        long retry=0,reset=0;String header=response.header("Retry-After");
+        if(header!=null)try{retry=Math.addExact(now,Math.multiplyExact(Long.parseLong(header.trim()),1000L));}catch(Exception numeric){try{retry=java.time.ZonedDateTime.parse(header,java.time.format.DateTimeFormatter.RFC_1123_DATE_TIME).toInstant().toEpochMilli();}catch(Exception ignored){}}
+        try{String value=response.header("X-RateLimit-Reset");if(value!=null)reset=Math.multiplyExact(Long.parseLong(value.trim()),1000L);}catch(Exception ignored){}
+        long until=Math.max(retry,reset);return until>now?until:now+Math.max(60000L,Math.min(4*60*60*1000L,fallback));
     }
     private void showRateLimit(long until) {
         main.post(()-> {

@@ -375,9 +375,8 @@
     <string name="diagnostics_clear">Aufzeichnung leeren</string>
     <string name="diagnostics_cleared">Diagnoseaufzeichnung geleert</string>
     <string name="updates_title">App-Updates</string>
-    <string name="updates_daily">GitHub alle 24 Stunden prüfen</string>
     <string name="updates_notify">Bei verfügbarem Update benachrichtigen</string>
-    <string name="updates_hint">Automatische Prüfungen benachrichtigen nur. Download und Installation startest du hier selbst. Android kann eine Installationsbestätigung verlangen. Geplante Prüfungen können vom System verzögert werden.</string>
+    <string name="updates_hint">Lowfin prüft beim Öffnen höchstens einmal pro Stunde oder wenn du „Jetzt prüfen“ wählst. GitHub-Wartefristen gelten auch bei manuellen Prüfungen. Download und Installation startest du selbst.</string>
     <string name="updates_installed">Installiert:</string>
     <string name="updates_latest">Neueste Veröffentlichung:</string>
     <string name="updates_last_check">Letzte erfolgreiche Prüfung:</string>
@@ -504,4 +503,5 @@
     <string name="account_saved_use">Gespeichertes Konto verwenden</string>
     <string name="account_show_server">Serveradresse anzeigen</string>
     <string name="account_hide_server">Serveradresse ausblenden</string>
+    <string name="updates_retry_countdown">GitHub-API-Limit erreicht. Erneut prüfen in %1$s.</string>
 </resources>

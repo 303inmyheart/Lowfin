@@ -5,7 +5,7 @@
 - Add a profile picker with round Jellyfin portraits, remembered encrypted sessions and password-free switching between previously signed-in accounts.
 - Share persistent media metadata and artwork between users of the same Jellyfin server on a device. Preserve separate library access, playback progress and favorites; retain shared cached content while another saved account still uses it.
 - Synchronize playback speed per Jellyfin user across Lowfin devices through Companion, with account-specific local fallback.
-- Show available-update notices while Lowfin is open and explain GitHub rate limits, respecting retry delays.
+- Check for updates when opening Lowfin, at most once per hour, and support manual checks. Show available-update notices and a disabled check button with a persistent countdown during GitHub rate limits; honor retry delays for manual checks too.
 - Hide empty Continue watching and Next up rows on Home. Respect Jellyfin's Home library exclusions for Recently added rows while keeping library-specific progress shelves independent.
 
 ## 1.7.2
