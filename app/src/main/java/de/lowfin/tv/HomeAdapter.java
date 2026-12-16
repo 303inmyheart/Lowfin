@@ -104,6 +104,7 @@ final class HomeAdapter extends RecyclerView.Adapter<HomeAdapter.Shelf> {
     boolean restore(State state) {
         if(state==null||!keys.equals(state.keys)||state.rows.size()!=rows.size()) return false;
         for(int i=0;i<rows.size();i++) {rows.set(i,new ArrayList<>(state.rows.get(i)));if(!latest(i))labels.set(i,state.labels.get(i));publishedLabels.put(i,labels.get(i));}
+        progressLoaded[0]=progressLoaded[1]=true;
         latestChecked.putAll(state.latestChecked);
         selectedColumns.putAll(state.columns);positions.putAll(state.positions);entryPending=false;discovery=new DiscoveryHistory(state.discovery);initialBannerViewport=state.initialBannerViewport;
         if(!state.id.isEmpty()) for(int i=0;i<rows.get(state.row).size();i++) if(state.id.equals(rows.get(state.row).get(i).optString("Id"))) {selectedColumns.put(state.row,i);break;}
@@ -125,6 +126,8 @@ final class HomeAdapter extends RecyclerView.Adapter<HomeAdapter.Shelf> {
     private RecyclerView owner;
     private boolean entryPending=true;
     private boolean libraryContinue;
+    private final boolean[] progressLoaded=new boolean[2];
+    void updateProgress(int row,List<JSONObject> data){if(row>=0&&row<2)progressLoaded[row]=true;update(row,data);}
     private boolean libraryConfirmBlocked;
     private Runnable leaveTop=()->{};
     void libraryContinue(Runnable top) {
@@ -321,6 +324,7 @@ final class HomeAdapter extends RecyclerView.Adapter<HomeAdapter.Shelf> {
         if(libraryContinue) return false;
         android.content.SharedPreferences prefs=I18n.preferences();
         if(row==0&&!prefs.getBoolean("homeResume",true)||row==1&&!prefs.getBoolean("homeNext",true)) return true;
+        if(row>=0&&row<2&&progressLoaded[row]&&rows.get(row).isEmpty())return true;
         return latest(row)&&rows.get(row).isEmpty()||recommendation(row)&&(row-2>=prefs.getInt("recommendationRows",5)||rows.get(row).isEmpty());
     }
     private int nextRow(int current,int direction) {
@@ -337,10 +341,10 @@ final class HomeAdapter extends RecyclerView.Adapter<HomeAdapter.Shelf> {
         // A restored shelf may exist before its requested card has acquired focus.
         // Its empty selection must not overwrite the remembered/pending column.
         int column=restore&&shelf!=null&&shelf.list.hasFocus()?((ShelfList)shelf.list).selection():selectedColumns.getOrDefault(index,pendingRow==index?pendingColumn:0);
-        boolean entry=entryPending&&!data.isEmpty()&&!hidden(index)&&index==firstRow();
-        if(entry) { entryPending=false; column=0; restore=true; }
         List<JSONObject> previous=rows.get(index);String previousLabel=publishedLabels.put(index,labels.get(index));
         rows.set(index,data);
+        boolean entry=entryPending&&!data.isEmpty()&&!hidden(index)&&index==firstRow();
+        if(entry) { entryPending=false; column=0; restore=true; }
         if(!entry&&labels.get(index).equals(previousLabel)&&(owner==null||!owner.hasPendingAdapterUpdates())&&samePresentation(previous,data)) {
             // Keep fresh nonvisual metadata for actions, without rebinding or restarting focus/scroll.
             if(shelf!=null&&shelf.list!=null&&shelf.list.getAdapter() instanceof Cards) {
@@ -355,6 +359,7 @@ final class HomeAdapter extends RecyclerView.Adapter<HomeAdapter.Shelf> {
             else if(column<previous.size()) {String id=previous.get(column).optString("Id");for(int i=0;i<data.size();i++) if(id.equals(data.get(i).optString("Id"))) {column=i;break;}}
         }
         notifyItemChanged(position(index));
+        if(restore&&hidden(index)){selectedColumns.remove(index);move.accept(firstRow());return;}
         if(restore) {
             selectedColumns.put(index,Math.min(Math.max(0,column),data.size()));
             requestRow(index);
@@ -366,7 +371,7 @@ final class HomeAdapter extends RecyclerView.Adapter<HomeAdapter.Shelf> {
         return true;
     }
     boolean startupReady() {
-        if(!publishedLabels.containsKey(firstRow())) return false;
+        if(!banner(firstRow())&&!publishedLabels.containsKey(firstRow())) return false;
         if(owner!=null) for(int i=0;i<owner.getChildCount();i++) {
             View child=owner.getChildAt(i);if(child.getVisibility()!=View.VISIBLE||child.getBottom()<=0||child.getTop()>=owner.getHeight()) continue;
             Shelf shelf=(Shelf)owner.getChildViewHolder(child);int row=logical(shelf.getBindingAdapterPosition());
@@ -410,7 +415,7 @@ final class HomeAdapter extends RecyclerView.Adapter<HomeAdapter.Shelf> {
         adapter.actions=actions;
         ((ShelfList)shelf.list).guarded=libraryContinue;
         ((ShelfList)shelf.list).openMenu=openMenu;
-        List<JSONObject> cards=new ArrayList<>(data); if(!libraries(index)&&(!data.isEmpty()||!libraryContinue&&!entryPending)) cards.add(Json.obj("Id","more-"+index,"Type","More","Name",I18n.text("Mehr anzeigen"),"Wide",index<2)); adapter.compact=feature(index); adapter.wide=index<2||libraries(index); adapter.update(cards);
+        List<JSONObject> cards=new ArrayList<>(data); if(!libraries(index)&&(!data.isEmpty()||index>=2&&!libraryContinue&&!entryPending)) cards.add(Json.obj("Id","more-"+index,"Type","More","Name",I18n.text("Mehr anzeigen"),"Wide",index<2)); adapter.compact=feature(index); adapter.wide=index<2||libraries(index); adapter.update(cards);
         int height=index<2||libraries(index)?180:204; for(JSONObject item:data) { double ratio=index<2||libraries(index)?16.0/9:Artwork.ratio(item,true); height=Math.max(height,(int)Math.ceil((ratio<1?(index>=2?96:106):216)/ratio)+60); }
         ViewGroup.LayoutParams dimensions=shelf.list.getLayoutParams(); int pixels=Ui.dp(shelf.list.getContext(),height);if(dimensions.height!=pixels){dimensions.height=pixels;shelf.list.setLayoutParams(dimensions);}
         if(positions.containsKey(shelf.key)) shelf.list.getLayoutManager().onRestoreInstanceState(positions.get(shelf.key));

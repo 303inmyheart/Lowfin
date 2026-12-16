@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.8
+
+- Add a profile picker with round Jellyfin portraits, remembered encrypted sessions and password-free switching between previously signed-in accounts.
+- Share persistent media metadata and artwork between users of the same Jellyfin server on a device. Preserve separate library access, playback progress and favorites; retain shared cached content while another saved account still uses it.
+- Synchronize playback speed per Jellyfin user across Lowfin devices through Companion, with account-specific local fallback.
+- Show available-update notices while Lowfin is open and explain GitHub rate limits, respecting retry delays.
+- Hide empty Continue watching and Next up rows on Home. Respect Jellyfin's Home library exclusions for Recently added rows while keeping library-specific progress shelves independent.
+
 ## 1.7.2
 
 - Add a device-wide playback-speed setting from 0.50× to 2.00×, with pitch preservation and speed-aware end-time estimates. Apply it to movies, episodes and trailers, including automatic episode transitions; keep Live TV at normal speed.

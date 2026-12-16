@@ -29,4 +29,14 @@ public class HomeMetadataTest {
         assertSame(fresh,adapter.rows.get(0).get(0));assertSame(fresh,adapter.rows.get(7).get(0));assertSame(fresh,adapter.rows.get(7).get(2));assertSame(unrelated,adapter.rows.get(8));assertFalse(first.get(0).has("MediaSources"));assertFalse(genre.get(0).has("MediaSources"));assertEquals(0,updates);
         JSONObject renamed=film("a");renamed.put("Name","Updated name");adapter.metadata(Json.obj("changes",Json.arr(Json.obj("item",renamed))));assertEquals(2,updates);assertEquals("Updated name",adapter.rows.get(7).get(2).optString("Name"));assertSame(unrelated,adapter.rows.get(8));
     }
+    @Test public void emptyProgressRowsHideAndNavigationSkipsThem() {
+        List<Integer> moved=new ArrayList<>();HomeAdapter home=new HomeAdapter(null,Arrays.asList("Horror"),(item,row)->{},row->{},(item,row)->{},moved::add);
+        home.update(7,Collections.singletonList(film("genre")));
+        home.updateProgress(0,Collections.emptyList());home.updateProgress(1,Collections.emptyList());
+        assertEquals(7,home.firstRow());home.moveRow(7,-1);assertTrue(moved.isEmpty());
+        home.update(1,Collections.singletonList(film("next")));assertEquals(1,home.firstRow());home.moveRow(7,-1);assertEquals(Integer.valueOf(1),moved.get(0));
+        home.update(0,Collections.singletonList(film("resume")));assertEquals(0,home.firstRow());
+        home.updateProgress(0,Collections.emptyList());assertEquals(1,home.firstRow());
+    }
+
 }

@@ -51,4 +51,14 @@ public class HomeLatestTest {
         adapter.latestLibraries(prefs,account,Collections.emptyList());adapter.update(row,Collections.singletonList(Json.obj("Id","show","Type","Series")));assertEquals(-1,adapter.position(row));
         assertEquals(expected,HomeLayout.read(prefs,account,all));
     }
+    @Test public void jellyfinHomeExclusionsDoNotChangeLibraryContents() {
+        List<JSONObject> views=Arrays.asList(view("films","movies"),view("shows","tvshows"));
+        HomeLatest.configuration(prefs,account,Json.obj("Configuration",Json.obj("LatestItemsExcludes",Json.arr("shows"))));
+        assertEquals(1,HomeLatest.selected(prefs,account,views).size());assertEquals(2,HomeLatest.libraries(views).size());
+        db.put(Json.obj("Id","episode","Type","Episode","ParentId","shows","UserData",Json.obj("PlaybackPositionTicks",100)));
+        assertEquals(1,db.browse("Episode","shows",null,0,50).size());
+        HomeLatest.configuration(prefs,account,Json.obj("Configuration",Json.obj("LatestItemsExcludes",new JSONArray())));
+        assertEquals(2,HomeLatest.selected(prefs,account,views).size());
+    }
+
 }

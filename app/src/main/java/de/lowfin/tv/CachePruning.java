@@ -14,6 +14,11 @@ final class CachePruning {
     static void schema(SQLiteDatabase db){db.execSQL("CREATE TABLE IF NOT EXISTS cache_removed (id TEXT PRIMARY KEY,json TEXT NOT NULL,pending INTEGER NOT NULL DEFAULT 1)");}
     private final android.util.LruCache<String,Boolean> tombstones=new android.util.LruCache<>(512);
     static void pendingIndex(SQLiteDatabase db){db.execSQL("CREATE INDEX IF NOT EXISTS cache_removed_pending ON cache_removed(id) WHERE pending=1");}
+    /** Artwork reads use SQLite's committed WAL snapshot instead of waiting for the Library writer monitor. */
+    boolean artworkDeleted(String id) {
+        if(library.retired())return true;
+        try(Cursor row=library.getReadableDatabase().rawQuery("SELECT 1 FROM cache_removed WHERE id=?",new String[]{id})){return row.moveToFirst()||library.retired();}
+    }
     boolean deleted(String id){synchronized(library){
         if(library.retired())return true;SQLiteDatabase db=library.getReadableDatabase();boolean transaction=db.inTransaction();
         if(!transaction){Boolean saved=tombstones.get(id);if(saved!=null)return saved;}
@@ -59,8 +64,9 @@ final class CachePruning {
     /** Caller owns the transaction. Preserve newer local responses arriving during validation. */
     void remove(SQLiteDatabase db,Set<String> ids,long before) throws JSONException {
         Set<String> removed=new HashSet<>();
-        for(String id:ids){String json;try(Cursor row=db.rawQuery("SELECT json,stamp FROM items WHERE id=?",new String[]{id})){if(!row.moveToFirst()||row.getLong(1)>before)continue;json=row.getString(0);}
+        for(String id:ids){String json;try(Cursor row=db.rawQuery("SELECT json,stamp FROM items WHERE id=?",new String[]{id})){if(!row.moveToFirst()||row.getLong(1)>before)continue;JSONObject full=library.item(id);json=full==null?row.getString(0):full.toString();}
             ContentValues tombstone=new ContentValues();tombstone.put("id",id);tombstone.put("json",artworkRecord(id,json).toString());tombstones.remove(id);tombstone.put("pending",1);db.insertWithOnConflict("cache_removed",null,tombstone,SQLiteDatabase.CONFLICT_REPLACE);
+            library.releaseShared(id);
             db.delete("items","id=?",new String[]{id});db.delete("members","item=?",new String[]{id});db.delete("genres","item=?",new String[]{id});db.delete("cache_artwork","item=?",new String[]{id});db.delete("companion","companion_item=?",new String[]{id});
             db.delete("state","key IN (?,?,?)",new String[]{"ratings-values-"+id,"cover-tags-v2-"+id,"cover-tag-labels-v1-"+id});
             // Prefix ranges use the existing state primary-key index; instr() scanned every saved value.

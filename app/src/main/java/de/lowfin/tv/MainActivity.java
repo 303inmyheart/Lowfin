@@ -2,10 +2,17 @@ package de.lowfin.tv;
 
 import android.app.*;
 import android.content.*;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.RectF;
 import android.os.*;
 import android.view.*;
 import android.widget.*;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.drawable.Drawable;
 import androidx.recyclerview.widget.*;
 import org.json.*;
 import java.util.*;
@@ -102,7 +109,7 @@ public final class MainActivity extends Activity {
         if(serverNotice!=null) {serverNotice.close();serverNotice=null;}
         messageApi=null;
     }
-    @Override protected void onResume() { super.onResume();startServerMessages();if(liveGuide!=null)liveGuide.resume();if(updateSettings!=null)updateSettings.resume();if(screensaver!=null) screensaver.resume(); if(detailNeedsReload) { detailNeedsReload=false;if(detailReload!=null) detailReload.run(); } if(deferredHome&&televisionPlayerPaused) { deferredHome=false; televisionPlayerPaused=false; show(new Screen("home",I18n.text("Deine Bibliothek"),null,null,null),false); loadViews(); checkSession(); } app.cacheListener=response->handler.post(()-> { if(!importActive||screen==null||grid==null||response.has("cacheScope")&&(app.account==null||!app.account.scope().equals(response.optString("cacheScope"))))return;if(grid.getAdapter() instanceof HomeAdapter)((HomeAdapter)grid.getAdapter()).metadata(response);else if(grid.getAdapter() instanceof MediaAdapter&&Json.array(response,"removed").length()>0){Set<String> removed=new HashSet<>();JSONArray ids=Json.array(response,"removed");for(int i=0;i<ids.length();i++)removed.add(ids.optString(i));MediaAdapter adapter=(MediaAdapter)grid.getAdapter();List<JSONObject> kept=new ArrayList<>(adapter.items);if(kept.removeIf(item->removed.contains(item.optString("Id"))))adapter.set(kept);} }); if(app.cacheChanges!=null) app.cacheChanges.resume(); checkLiveTv();if(app.api!=null&&!deferredHome&&!viewsLoading&&(viewsChecked==0||SystemClock.elapsedRealtime()-viewsChecked>=60000))loadViews(); Ui.immersive(this); importActive=true; handler.removeCallbacks(importTick); handler.post(importTick); handler.post(statusTick); if(homeReload!=null&&screen!=null&&screen.kind.equals("home")) homeReload.run();if(libraryContinueReload!=null&&screen!=null&&screen.kind.equals("seriesResume"))libraryContinueReload.run();offerPrecache(); }
+    @Override protected void onResume() { super.onResume();app.updater.check(false,null);startServerMessages();if(liveGuide!=null)liveGuide.resume();if(updateSettings!=null)updateSettings.resume();if(screensaver!=null) screensaver.resume(); if(detailNeedsReload) { detailNeedsReload=false;if(detailReload!=null) detailReload.run(); } if(deferredHome&&televisionPlayerPaused) { deferredHome=false; televisionPlayerPaused=false; show(new Screen("home",I18n.text("Deine Bibliothek"),null,null,null),false); loadViews(); checkSession(); } app.cacheListener=response->handler.post(()-> { if(!importActive||screen==null||grid==null||response.has("cacheScope")&&(app.account==null||!app.account.scope().equals(response.optString("cacheScope"))))return;if(grid.getAdapter() instanceof HomeAdapter)((HomeAdapter)grid.getAdapter()).metadata(response);else if(grid.getAdapter() instanceof MediaAdapter&&Json.array(response,"removed").length()>0){Set<String> removed=new HashSet<>();JSONArray ids=Json.array(response,"removed");for(int i=0;i<ids.length();i++)removed.add(ids.optString(i));MediaAdapter adapter=(MediaAdapter)grid.getAdapter();List<JSONObject> kept=new ArrayList<>(adapter.items);if(kept.removeIf(item->removed.contains(item.optString("Id"))))adapter.set(kept);} }); if(app.cacheChanges!=null) app.cacheChanges.resume(); checkLiveTv();if(app.api!=null&&!deferredHome&&!viewsLoading&&(viewsChecked==0||SystemClock.elapsedRealtime()-viewsChecked>=60000))loadViews(); Ui.immersive(this); importActive=true; handler.removeCallbacks(importTick); handler.post(importTick); handler.post(statusTick); if(homeReload!=null&&screen!=null&&screen.kind.equals("home")) homeReload.run();if(libraryContinueReload!=null&&screen!=null&&screen.kind.equals("seriesResume"))libraryContinueReload.run();offerPrecache(); }
     @Override protected void onPause() { stopServerMessages();if(liveGuide!=null)liveGuide.pause();if(updateSettings!=null)updateSettings.pause();if(screensaver!=null) screensaver.pause(); if(detailReload!=null) detailNeedsReload=true; if(deferredHome) televisionPlayerPaused=true; app.cacheListener=null; importActive=false; handler.removeCallbacks(importTick); handler.removeCallbacks(statusTick); super.onPause(); }
     @Override protected void onDestroy() { if(precacheChoice!=null)precacheChoice.dismiss();stopServerMessages();if(liveGuide!=null)liveGuide.close();if(updateSettings!=null)updateSettings.pause();if(screensaver!=null) screensaver.pause();generation++; handler.removeCallbacksAndMessages(null); super.onDestroy(); }
     private AlertDialog precacheChoice;
@@ -123,7 +130,7 @@ public final class MainActivity extends Activity {
     private void checkSession() {
         final Api api=app.api;
         app.io.execute(()-> {
-            try { api.get("/Users/Me");
+            try { JSONObject user=api.get("/Users/Me");if(app.api==api){HomeLatest.configuration(app.settings,api.account,user);runOnUiThread(()->{if(app.api==api&&homeLatestReload!=null)homeLatestReload.run();});}
                 final CompanionApi companion=app.companion; if(companion!=null&&app.api==api) companion.discover();
                 final Library db=app.library;
                 app.cacheIo.execute(()-> {
@@ -142,6 +149,7 @@ public final class MainActivity extends Activity {
         LinearLayout outer=Ui.column(this); outer.setGravity(Gravity.CENTER); Accent.background(outer);
         LinearLayout form=Ui.column(this); outer.addView(form,new LinearLayout.LayoutParams(Ui.dp(this,470),-2));
         form.addView(Ui.title(this,"LOWFIN",36)); Ui.space(form,8);
+        if(!Account.saved(this).isEmpty()) { form.addView(Ui.button(this,I18n.text("Gespeichertes Konto verwenden"),this::accountPicker));Ui.space(form,8); }
         form.addView(Ui.button(this,"Language / Sprache",this::languageChoice)); Ui.space(form,8);
         form.addView(Ui.text(this,I18n.text("Deine Medien. Direkt auf deinem TV."),17,Ui.MUTED)); Ui.space(form,24);
         EditText server=Ui.input(this,I18n.text("Server · https://jellyfin.example"),false);
@@ -174,6 +182,7 @@ public final class MainActivity extends Activity {
         });
         Ui.editorAction(server,user,null); Ui.editorAction(user,password,null);
         Ui.editorAction(password,signIn::performClick); form.addView(signIn); Ui.space(form,12); form.addView(hint);
+        if(app.account!=null) { Ui.space(form,8);form.addView(Ui.button(this,I18n.text("Zurück zum aktuellen Konto"),()-> { show(new Screen("home",I18n.text("Deine Bibliothek"),null,null,null),false);loadViews();checkSession(); })); }
         status=null; setContentView(outer); server.requestFocus();
     }
     private BackdropView detailBackdrop;
@@ -330,10 +339,36 @@ public final class MainActivity extends Activity {
         selected=selected||label.equals("Genres")&&screen!=null&&screen.kind.startsWith("genre");
         button.setTag(selected);button.setTag(R.id.sidebar_key,key); Ui.navigation(button,selected); sidebar.addView(button,new LinearLayout.LayoutParams(-1,Ui.dp(this,44))); Ui.space(sidebar,3);
     }
+    private void accountButton() {
+        Account account=app.account;if(account==null)return;
+        Button button=Ui.button(this,account.name, this::accountPicker);
+        button.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);button.setSingleLine(true);button.setEllipsize(android.text.TextUtils.TruncateAt.END);button.setStateListAnimator(null);button.setElevation(0);
+        button.setTag(false);button.setTag(R.id.sidebar_key,"account");Ui.navigation(button,false);
+        sidebar.addView(button,new LinearLayout.LayoutParams(-1,Ui.dp(this,52)));Ui.space(sidebar,7);loadProfileDrawable(button,account);
+    }
+    private void loadProfileDrawable(Button button,Account account) {
+        Drawable fallback=getDrawable(android.R.drawable.ic_menu_myplaces).mutate();int side=Ui.dp(this,32);fallback.setBounds(0,0,side,side);button.setCompoundDrawablesRelative(fallback,null,null,null);button.setCompoundDrawablePadding(Ui.dp(this,10));
+        Api api=app.api;if(api==null||!api.account.scope().equals(account.scope()))return;String identity=account.scope();
+        app.io.execute(()-> { try(okhttp3.Response response=api.http.newCall(api.request(api.url("/Users/"+account.user+"/Images/Primary","maxWidth",96,"quality",82,"format","jpg")).get().build()).execute()) {
+            if(!response.isSuccessful()||response.body()==null)return;byte[] bytes=response.body().bytes();Bitmap source=BitmapFactory.decodeByteArray(bytes,0,bytes.length);if(source==null)return;
+            int size=Ui.dp(this,32);Bitmap circle=Bitmap.createBitmap(size,size,Bitmap.Config.ARGB_8888);Canvas canvas=new Canvas(circle);Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);float scale=Math.max((float)size/source.getWidth(),(float)size/source.getHeight());float width=source.getWidth()*scale,height=source.getHeight()*scale;RectF destination=new RectF((size-width)/2,(size-height)/2,(size+width)/2,(size+height)/2);android.graphics.Path clip=new android.graphics.Path();clip.addCircle(size/2f,size/2f,size/2f,android.graphics.Path.Direction.CW);canvas.save();canvas.clipPath(clip);canvas.drawBitmap(source,null,destination,paint);canvas.restore();
+            BitmapDrawable drawable=new BitmapDrawable(getResources(),circle);drawable.setBounds(0,0,size,size);runOnUiThread(()-> { if(app.account!=null&&app.account.scope().equals(identity)&&button.isAttachedToWindow()) { button.setCompoundDrawablesRelative(drawable,null,null,null);button.invalidate(); } });
+        } catch(Exception ignored) { } });
+    }
+    private void accountPicker() {
+        List<Account> accounts=Account.saved(this);if(accounts.isEmpty())return;
+        ProfilePicker.show(this,app,accounts,this::switchAccount,()->{history.clear();login("");});
+    }
+    private void switchAccount(Account selected) {
+        if(app.account!=null&&app.account.scope().equals(selected.scope()))return;
+        try { selected.activate(this); } catch(Exception error) { toast(I18n.text("Sitzung konnte nicht sicher geladen werden."));return; }
+        stopServerMessages();generation++;history.clear();views.clear();viewsLoading=false;viewsChecked=0;liveApi=null;liveAvailable=false;app.setAccount(selected);show(new Screen("home",I18n.text("Deine Bibliothek"),null,null,null),false);loadViews();checkSession();
+    }
     private List<String> sidebarEntries() {List<String> keys=new ArrayList<>(SidebarLayout.ALL);if(!liveAvailable||liveApi!=app.api)keys.remove("live");return keys;}
     private void buildSidebar() {
         String focusedKey=sidebar.findFocus()==null?null:(String)sidebar.findFocus().getTag(R.id.sidebar_key);
         sidebar.removeAllViews();
+        accountButton();
         for(String key:SidebarLayout.read(app.settings,app.account,sidebarEntries())) {
             Runnable action;
             switch(key) {
@@ -690,7 +725,7 @@ public final class MainActivity extends Activity {
                         if(row==0&&resumeCompanion!=null&&app.api==api) loaded=resumeCompanion.mergeResume(loaded,18);
                         final List<JSONObject> data=loaded;
                         long reconciled=SystemClock.elapsedRealtime();
-                        runOnUiThread(()-> { if(g==generation&&!isFinishing()&&app.api==api) { fresh[row]=true;adapter.update(row,data);app.diagnostics.record(row==0?Diagnostics.Event.HOME_RESUME:Diagnostics.Event.HOME_NEXT,started-queued,received-started,stored-received,reconciled-stored);android.util.Log.i("LowfinHome","Fresh shelf "+row+": "+data.size()+" items after "+(SystemClock.elapsedRealtime()-queued)+" ms (queue="+(started-queued)+", network="+(received-started)+", store="+(stored-received)+", companion="+(reconciled-stored)+")"); } });
+                        runOnUiThread(()-> { if(g==generation&&!isFinishing()&&app.api==api) { fresh[row]=true;adapter.updateProgress(row,data);app.diagnostics.record(row==0?Diagnostics.Event.HOME_RESUME:Diagnostics.Event.HOME_NEXT,started-queued,received-started,stored-received,reconciled-stored);android.util.Log.i("LowfinHome","Fresh shelf "+row+": "+data.size()+" items after "+(SystemClock.elapsedRealtime()-queued)+" ms (queue="+(started-queued)+", network="+(received-started)+", store="+(stored-received)+", companion="+(reconciled-stored)+")"); } });
                         runOnUiThread(()-> {
                             if(g!=generation||isFinishing()||app.api!=api)return;
                             pendingStores.add(()-> {
@@ -1656,6 +1691,7 @@ public final class MainActivity extends Activity {
     }
     @Override public void onBackPressed() {
         if(drawerOpen) { setDrawer(false); return; }
+        if(screen==null&&app.account!=null) { show(new Screen("home",I18n.text("Deine Bibliothek"),null,null,null),false);loadViews();checkSession();return; }
         if(!history.isEmpty()) { Screen prev=history.pop(); if(isSettingsPage(prev.kind)) { Deque<Screen> remaining=new ArrayDeque<>(history); show(prev,false); history.addAll(remaining); return; } screen=prev; generation++; shell(prev.kind.equals("detail")?"Details":prev.title); switch(prev.kind) {
             case "person": person(); break; case "seriesResume": seriesResume(); break;
             case "seriesContinueItems": seriesContinueItems(); break; case "seasons": seasons(prev.item); break; case "detail": detail(prev.item); break; case "live": live(); break; case "liveGuide": programmeGuide(); break; case "home": home(); break;

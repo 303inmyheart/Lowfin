@@ -496,4 +496,12 @@
     <string name="series_playback_title">Serien-Autoplay</string>
     <string name="series_stop_season">Autoplay am Staffelende stoppen</string>
     <string name="series_stop_season_hint">Innerhalb der Staffel weiterspielen, vor der nächsten Staffel stoppen. Manuelles Starten bleibt möglich. Mit einem kompatiblen Companion gilt die Auswahl für diesen Benutzer auf allen Lowfin-Geräten, sonst nur auf diesem Gerät.</string>
+    <string name="account_switch_title">Konten auf diesem Gerät</string>
+    <string name="account_switch_active">Aktiv</string>
+    <string name="account_add">Weiteres Konto anmelden …</string>
+    <string name="account_return">Zurück zum aktuellen Konto</string>
+    <string name="account_switch_error">Die gespeicherte Sitzung konnte nicht sicher geladen werden.</string>
+    <string name="account_saved_use">Gespeichertes Konto verwenden</string>
+    <string name="account_show_server">Serveradresse anzeigen</string>
+    <string name="account_hide_server">Serveradresse ausblenden</string>
 </resources>

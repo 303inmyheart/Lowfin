@@ -18,6 +18,7 @@ import java.util.concurrent.*;
 final class Images {
     private static final char[] HEX="0123456789abcdef".toCharArray();
     final File directory;
+    private final List<File> legacyDirectories=new ArrayList<>();
     final Api api;
     final Context context;
     private final LruCache<Api.ImageRef,String> keyHashes=new LruCache<>(256);
@@ -31,6 +32,9 @@ final class Images {
     private final ConcurrentHashMap<String,FutureTask<File>> pending=new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String,FutureTask<Bitmap>> channelPending=new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String,FutureTask<Bitmap>> decoding=new ConcurrentHashMap<>();
+    private final LruCache<String,byte[]> startupBytes=new LruCache<String,byte[]>(8*1024*1024) {
+        @Override protected int sizeOf(String key,byte[] value){return value.length;}
+    };
     private final CountDownLatch scanned=new CountDownLatch(1);
     private final OkHttpClient http;
     final CompanionCoverTags coverTags;
@@ -45,13 +49,15 @@ final class Images {
     };
     Images(Context context,Api api,String scope) {
         this.context=context; this.api=api;coverTags=new CompanionCoverTags(context,api); directory=new File(context.getFilesDir(),"covers-"+scope); directory.mkdirs(); inventoryIndex=new ArtworkInventory(directory);
+        for(Account saved:Account.saved(context))if(saved.serverScope().equals(api.account.serverScope())) {File old=new File(context.getFilesDir(),"covers-"+saved.scope());if(old.isDirectory()&&!old.equals(directory))legacyDirectories.add(old);}
         http=api.http.newBuilder().dispatcher(new Dispatcher()).connectTimeout(5,TimeUnit.SECONDS).readTimeout(8,TimeUnit.SECONDS).callTimeout(12,TimeUnit.SECONDS).build();
         inventory.execute(()-> {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
             long generation; synchronized(this) { generation=epoch; }
             long[] saved=inventoryIndex.read(); long size=0; int count=0;
+            if(!legacyDirectories.isEmpty()&&!sourcesSignature().equals(context.getSharedPreferences("artwork-sources",0).getString(directory.getName(),"")))saved=null;
             if(saved!=null) { count=(int)Math.min(Integer.MAX_VALUE,saved[0]); size=saved[1]; }
-            else { File[] files=directory.listFiles(); if(files!=null) for(File file:files) if(file.getName().endsWith(".jpg")) { size+=file.length(); count++; } }
+            else { File[] files=artworkFiles(); if(files!=null) for(File file:files) if(file.getName().endsWith(".jpg")) { size+=file.length(); count++; } }
             synchronized(this) { if(!closed&&epoch==generation) { diskBytes=size; diskFiles=count; if(saved==null) saveInventory(); } }
             scanned.countDown(); Log.i("LowfinImages","Persistent artwork cache: "+count+" files, "+size/1048576+" MB · "+(saved==null?"recounted":"saved inventory"));
             final int stored=count; final long storedBytes=size;
@@ -67,11 +73,13 @@ final class Images {
     /** Keep existing launcher URIs and avoid filesystem mutations on legacy cache hits. */
     private File ownedOrLegacy(JSONObject item,boolean wide,int width) {
         File target=file(item,wide,width);if(target.isFile())return target;
-        File legacy=new File(directory,key(item,wide,width)+".jpg");return legacy.isFile()?legacy:target;
+        File legacy=new File(directory,key(item,wide,width)+".jpg");if(legacy.isFile())return legacy;
+        for(File old:legacyDirectories){File found=new File(old,target.getName());if(!found.isFile())found=new File(old,legacy.getName());if(found.isFile())return found;}
+        return target;
     }
     void removeCached(List<JSONObject> items) throws Exception {
         scanned.await();File[] files;
-        synchronized(this){if(closed)throw new IOException("Artwork repository closed");files=directory.listFiles(file->file.getName().endsWith(".jpg"));if(files==null)throw new IOException("Artwork directory unavailable");}
+        synchronized(this){if(closed)throw new IOException("Artwork repository closed");files=artworkFiles();if(files==null)throw new IOException("Artwork directory unavailable");}
         boolean hasLegacy=false;for(File file:files)if(file.getName().indexOf('_')<0){hasLegacy=true;break;}
         Set<String> owners=new HashSet<>(),legacy=new HashSet<>();
         Set<Integer> widths=new HashSet<>(Arrays.asList(240,280,300,320,360,400,420,480,540,600,640,720,800,840,900,960,1080,1120,1200,1260,1280,1440,displayWidth(240),displayWidth(720)));
@@ -126,8 +134,16 @@ final class Images {
             File cached=cached(item,wide,width,true); if(cached!=null) { decode(view,key,cached,width); return; }
             downloads.execute(()-> {
                 if(closed||!key.equals(view.getTag())) return;
-                try { File file=fetch(item,wide,width,true); if(file!=null&&!closed) workers.execute(()->decode(view,key,file,width)); }
-                catch(Exception e) { if(!closed) Log.w("LowfinImages","Artwork download unavailable: "+e.getClass().getSimpleName()); }
+                try {
+                    // Visible startup images must not wait for a full disk inventory.
+                    // Serve the bounded memory image now; serialize its durable write after counting.
+                    if(scanned.getCount()!=0) {
+                        Bitmap bitmap=channelBitmap(item,wide,width,key);
+                        if(bitmap!=null) main.post(()-> {if(!closed&&key.equals(view.getTag())) {view.setImageBitmap(bitmap);firstShown();}});
+                        if(!closed) inventory.execute(()-> {if(!closed)downloads.execute(()-> {try{fetch(item,wide,width,true);}catch(Exception ignored){}});});
+                    } else {File file=fetch(item,wide,width,true); if(file!=null&&!closed) workers.execute(()->decode(view,key,file,width));}
+                }
+                catch(Exception e) { if(!closed) Log.w("LowfinImages","Artwork download unavailable: "+(e.getCause()==null?e.getClass().getSimpleName():e.getCause().getClass().getSimpleName()+" "+e.getCause().getMessage())); }
             });
         });
     }
@@ -139,7 +155,7 @@ final class Images {
                 if(!response.isSuccessful()||response.body()==null) throw new IOException("Channel image HTTP "+response.code());
                 ByteArrayOutputStream bytes=new ByteArrayOutputStream(); byte[] block=new byte[8192]; int count;
                 try(InputStream input=response.body().byteStream()) { while((count=input.read(block))!=-1) { if(bytes.size()+count>2*1024*1024) throw new IOException("Channel image too large"); bytes.write(block,0,count); } }
-                byte[] data=bytes.toByteArray(); BitmapFactory.Options options=new BitmapFactory.Options(); options.inJustDecodeBounds=true;
+                byte[] data=bytes.toByteArray();if(!"TvChannel".equals(item.optString("Type")))startupBytes.put(key,data); BitmapFactory.Options options=new BitmapFactory.Options(); options.inJustDecodeBounds=true;
                 BitmapFactory.decodeByteArray(data,0,data.length,options); options.inJustDecodeBounds=false; options.inSampleSize=1; options.inPreferredConfig=Bitmap.Config.ARGB_8888;
                 while(options.outWidth/options.inSampleSize>width*2) options.inSampleSize*=2;
                 Bitmap bitmap=BitmapFactory.decodeByteArray(data,0,data.length,options); if(bitmap!=null&&!closed) memory.put(key,bitmap); return bitmap;
@@ -201,7 +217,9 @@ final class Images {
         long began=SystemClock.elapsedRealtime();
         try {
             temp=File.createTempFile("artwork-",".part",directory);
-            try(Response response=http.newCall(api.request(HttpUrl.get(api.image(item,width,wide))).build()).execute()) {
+            byte[] prefetched=startupBytes.remove(key(item,wide,width));
+            if(prefetched!=null) {try(OutputStream output=new FileOutputStream(temp)){output.write(prefetched);}}
+            else try(Response response=http.newCall(api.request(HttpUrl.get(api.image(item,width,wide))).build()).execute()) {
                 if(!response.isSuccessful()||response.body()==null) throw new IOException("Artwork HTTP "+response.code());
                 try(InputStream input=response.body().byteStream(); OutputStream output=new FileOutputStream(temp)) {
                     byte[] block=new byte[8192]; int n; long size=0;
@@ -213,7 +231,7 @@ final class Images {
                 if(target.isFile()&&target.length()>0) return target;
                 if(max>0&&diskBytes+temp.length()>max) {
                     if(!foreground) return null;
-                    File[] files=directory.listFiles(file->file.getName().endsWith(".jpg"));
+                    File[] files=artworkFiles();
                     if(files!=null) { oldestFirst(files); for(File file:files) { long size=file.length(); if(file.delete()) { diskBytes=Math.max(0,diskBytes-size); diskFiles=Math.max(0,diskFiles-1); } if(diskBytes+temp.length()<=max) break; } }
                     if(diskBytes+temp.length()>max) return null;
                 }
@@ -223,7 +241,12 @@ final class Images {
             return target;
         } finally { synchronized(this) { if(temp!=null) temp.delete(); activeWrites--; queueInventorySave(); } }
     }
-    private void saveInventory() { try { inventoryIndex.save(diskFiles,diskBytes); } catch(IOException error) { Log.w("LowfinImages","Inventory will be recounted on next launch"); } }
+    private File[] artworkFiles() {
+        List<File> files=new ArrayList<>();List<File> directories=new ArrayList<>(legacyDirectories);directories.add(directory);
+        for(File folder:directories){File[] found=folder.listFiles(file->file.getName().endsWith(".jpg"));if(found!=null)Collections.addAll(files,found);}return files.toArray(new File[0]);
+    }
+    private String sourcesSignature(){StringBuilder value=new StringBuilder();for(File folder:legacyDirectories)value.append(folder.getName()).append(':').append(folder.lastModified()).append(';');return value.toString();}
+    private void saveInventory() { try { inventoryIndex.save(diskFiles,diskBytes);context.getSharedPreferences("artwork-sources",0).edit().putString(directory.getName(),sourcesSignature()).apply(); } catch(IOException error) { Log.w("LowfinImages","Inventory will be recounted on next launch"); } }
     private static final class FileAge {final File file;final long modified;FileAge(File file) {this.file=file;modified=file.lastModified();}}
     /** Snapshot each filesystem timestamp once, rather than stat() on every sort comparison. */
     static void oldestFirst(File[] files) {
@@ -239,6 +262,6 @@ final class Images {
     synchronized long cacheGeneration() { return epoch; }
     long bytes() { return diskBytes; }
     synchronized long[] storageSnapshot() {return new long[]{diskFiles,diskBytes,scanned.getCount()==0?1:0};}
-    synchronized void clear() { try { inventoryIndex.beginMutation(); } catch(IOException error) { Log.w("LowfinImages","Unable to mark inventory dirty"); return; } epoch++; memory.evictAll(); File[] files=directory.listFiles(); diskBytes=0; diskFiles=0; if(files!=null) for(File file:files) { if(!file.delete()&&file.isFile()&&file.getName().endsWith(".jpg")) { diskBytes+=file.length(); diskFiles++; } } queueInventorySave(); }
+    synchronized void clear() { try { inventoryIndex.beginMutation(); } catch(IOException error) { Log.w("LowfinImages","Unable to mark inventory dirty"); return; } epoch++; memory.evictAll(); File[] files=artworkFiles(); diskBytes=0; diskFiles=0; if(files!=null) for(File file:files) { if(!file.delete()&&file.isFile()&&file.getName().endsWith(".jpg")) { diskBytes+=file.length(); diskFiles++; } } queueInventorySave(); }
     synchronized void close() { closed=true;coverTags.close(); http.dispatcher().cancelAll(); downloads.shutdownNow(); workers.shutdownNow(); inventory.shutdown(); memory.evictAll(); keyHashes.evictAll(); scanned.countDown(); }
 }

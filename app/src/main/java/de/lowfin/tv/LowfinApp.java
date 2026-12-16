@@ -26,6 +26,7 @@ public final class LowfinApp extends Application {
     SharedPreferences settings;
     Diagnostics diagnostics;
     AppUpdater updater;
+    PlaybackSpeedSync playbackSpeedSync;
     volatile String syncStatus=I18n.text("Cache noch nicht erstellt");
     volatile String syncSummary="";
     volatile boolean syncing=false,playing=false,clearingCache=false;
@@ -45,18 +46,20 @@ public final class LowfinApp extends Application {
             public void onActivityDestroyed(android.app.Activity a) { resumedActivities.remove(a);if(diagnostics!=null)diagnostics.paused(a); }
         });
     }
-    @Override public void onCreate() { super.onCreate(); trackCacheLifecycle(); I18n.init(this); syncStatus=I18n.text("Cache noch nicht erstellt"); accent=new Accent(this); settings=getSharedPreferences("settings",0);diagnostics=new Diagnostics(this);updater=new AppUpdater(this);updater.schedule(); PlaybackPolicy.migrateSkipSettings(settings); keyImport=new RatingKeyImport(this); channels=new HomeChannels(this); videoCache=new VideoCache(this); Account restored=Account.load(this);PrecacheSetup.prepare(settings,restored!=null);setAccount(restored); }
+    @Override public void onCreate() { super.onCreate(); trackCacheLifecycle(); I18n.init(this); syncStatus=I18n.text("Cache noch nicht erstellt"); accent=new Accent(this); settings=getSharedPreferences("settings",0);diagnostics=new Diagnostics(this);updater=new AppUpdater(this);updater.schedule();playbackSpeedSync=new PlaybackSpeedSync(this); PlaybackPolicy.migrateSkipSettings(settings); keyImport=new RatingKeyImport(this); channels=new HomeChannels(this); videoCache=new VideoCache(this); Account restored=Account.load(this);PrecacheSetup.prepare(settings,restored!=null);setAccount(restored); }
     synchronized void setAccount(Account a) {
         if(cacheChanges!=null) { cacheChanges.close(); cacheChanges=null; }
         if(images!=null) images.close();
         if(ratings!=null) ratings.close();
         account=a;
+        PlaybackOptions.ensureAccountSetting(settings,a);
         tracearr=a==null?null:createTracearr(a);
         if(diagnostics!=null)diagnostics.clear();
-        if(a!=null) { api=new Api(a);api.diagnostics=diagnostics; library=new Library(this,a.scope()); companion=new CompanionApi(this,api,library); images=new Images(this,api,a.scope()); final Library imageLibrary=library;images.deleted=imageLibrary.pruning::deleted; ratings=new Ratings(this,library,api); cacheChanges=new CacheChanges(this,companion,images); }
+        if(a!=null) { api=new Api(a);api.diagnostics=diagnostics; library=new Library(this,a); companion=new CompanionApi(this,api,library); images=new Images(this,api,a.serverScope()); final Library imageLibrary=library;images.deleted=imageLibrary.pruning::artworkDeleted; ratings=new Ratings(this,library,api); cacheChanges=new CacheChanges(this,companion,images); }
         else { api=null; library=null; images=null; ratings=null; companion=null; }
         if(cacheChanges!=null&&!resumedActivities.isEmpty()) cacheChanges.resume();
         if(a!=null&&channels!=null) channels.schedule();
+        if(playbackSpeedSync!=null)playbackSpeedSync.accountChanged();
         if(a!=null) { final CompanionApi current=companion; reports.execute(current::replay); }
         if(a!=null) { final Library db=library; cacheIo.execute(()-> { try { String saved=db.state("cacheStatus"); if(library==db&&!syncing&&!saved.isEmpty()) syncStatus=saved; } catch(Exception ignored) {} backfill(db); }); }
     }
@@ -66,7 +69,7 @@ public final class LowfinApp extends Application {
     }
     private void backfill(Library db) {
         if(library!=db) return;
-        try { if(db.backfillGenres()) cacheIo.execute(()->backfill(db)); } catch(Exception ignored) { /* Retry on the next launch. */ }
+        try { if(db.migrateSharedMetadata()||db.backfillGenres()) cacheIo.execute(()->backfill(db)); } catch(Exception ignored) { /* Retry on the next launch. */ }
     }
     void clearPrecache(Runnable done,java.util.function.Consumer<Exception> failed) {
         if(clearingCache||playing||account==null) { failed.accept(new IllegalStateException("Cache busy"));return; }

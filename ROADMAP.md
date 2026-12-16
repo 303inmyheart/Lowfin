@@ -2,6 +2,16 @@
 
 Maintain low-end Android TV performance, remote navigation, optional Companion integration, accessible settings and privacy-safe releases. Preserve compatibility, persistent caches and existing playback behavior.
 
+## Playback-speed synchronization (released in Lowfin 1.8 / Companion 0.8.3)
+
+- Store the global playback speed in Companion per authenticated Jellyfin user and synchronize it across Lowfin devices through the existing Settings → Playback option.
+- Preserve the local setting as a fallback when a compatible Companion is unavailable. Keep the 1.00× default, pitch preservation and normal-speed Live TV behavior.
+
+## Shared cache and multi-user accounts (Lowfin 1.8)
+
+- Shared media metadata and artwork per Jellyfin server across local Lowfin users, with incremental migration of existing caches. Track visible libraries and Jellyfin user data (resume position, watched state and favorites) per user; newly granted libraries reuse already cached metadata after access is confirmed. Shared entries and artwork remain while another saved account references them.
+- Keep encrypted, previously authenticated Jellyfin accounts on the device and provide a remote-friendly account switcher with profile images in the sidebar. Account switching must not send a server logout or mix account-scoped state.
+
 ## Cache deletion reconciliation (local testing)
 
 - Validate cached IDs after Companion resets/history gaps and once for existing caches, preserving healthy metadata/artwork without a full baseline.

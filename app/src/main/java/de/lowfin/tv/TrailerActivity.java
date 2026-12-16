@@ -49,7 +49,7 @@ public final class TrailerActivity extends Activity {
         OkHttpDataSource.Factory http=new OkHttpDataSource.Factory(new OkHttpClient()).setUserAgent(YouTubeStreams.USER_AGENT)
             .setDefaultRequestProperties(Collections.singletonMap("Referer","https://www.youtube.com/"));
         player=new ExoPlayer.Builder(this).setMediaSourceFactory(new DefaultMediaSourceFactory(http)).build(); video.setPlayer(player);
-        PlaybackOptions.applySpeed(player,app.settings,false);
+        PlaybackOptions.applySpeed(player,app.settings,app.account,false);
         chrome.setPlaybackSpeed(player.getPlaybackParameters().speed);
         int trailerHeight=PlaybackOptions.trailerHeight(app.settings);
         player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().setMaxVideoSize(trailerHeight==0?Integer.MAX_VALUE:trailerHeight==480?854:PlaybackPolicy.width(trailerHeight),trailerHeight==0?Integer.MAX_VALUE:trailerHeight).setPreferredVideoMimeType(MimeTypes.VIDEO_H264).build());

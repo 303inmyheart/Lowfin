@@ -496,4 +496,12 @@
     <string name="series_playback_title">Series autoplay</string>
     <string name="series_stop_season">Stop autoplay at the end of a season</string>
     <string name="series_stop_season_hint">Keep playing within this season, then stop before the next season. Manual playback is always possible. With a compatible Companion, this choice is shared across your Lowfin devices for this user; otherwise it is saved on this device.</string>
+    <string name="account_switch_title">Accounts on this device</string>
+    <string name="account_switch_active">Active</string>
+    <string name="account_add">Sign in to another account …</string>
+    <string name="account_return">Back to current account</string>
+    <string name="account_switch_error">The saved session could not be loaded securely.</string>
+    <string name="account_saved_use">Use a saved account</string>
+    <string name="account_show_server">Show server address</string>
+    <string name="account_hide_server">Hide server address</string>
 </resources>

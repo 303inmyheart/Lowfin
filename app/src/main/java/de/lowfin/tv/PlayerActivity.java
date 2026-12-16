@@ -387,7 +387,7 @@ public final class PlayerActivity extends Activity {
         if(!reused)player=new ExoPlayer.Builder(this,LocalPlayback.renderers(this,audioLevelerStereo,audioLeveler).setExtensionRendererMode(live||audioLeveler!=null?DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON:DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)).setMediaSourceFactory(mediaSources).setLoadControl(new AdaptiveLoadControl(this,live)).build();
         playerProfile=profile;
         if(reused) {player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().clearOverrides().build());player.setRepeatMode(Player.REPEAT_MODE_OFF);player.setShuffleModeEnabled(false);player.setVolume(1f);}
-        PlaybackOptions.applySpeed(player,app.settings,live);
+        PlaybackOptions.applySpeed(player,app.settings,app.account,live);
         chrome.setPlaybackSpeed(player.getPlaybackParameters().speed);
         denoiseActive=!denoiseDisabled&&DenoisePolicy.allowed(app.settings.getBoolean("videoDenoise",false),live,source);
         if(denoiseActive) try { player.setVideoEffects(Collections.singletonList(new DenoiseEffect())); }

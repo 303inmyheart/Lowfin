@@ -73,13 +73,21 @@ final class AppUpdater implements AutoCloseable {
     void check(boolean force,Runnable done) {
         if(state==State.INSTALLING||state==State.CONFIRM) {if(done!=null)main.post(done);return;}
         long now=System.currentTimeMillis(),last=lastCheck();
+        long limitedUntil=prefs.getLong("rateLimitUntil",0);
+        if(!force&&now<limitedUntil) {state(State.RATE_LIMIT);showRateLimit(limitedUntil);if(done!=null)main.post(done);return;}
         if(!force&&(!app.settings.getBoolean("updateCheck",true)||now>=last&&now-last<INTERVAL)) {if(done!=null)main.post(done);return;}
         if(!busy.compareAndSet(false,true)) {if(done!=null)main.post(done);return;}
         state(State.CHECKING);
         worker.execute(()-> {
             android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND);
             try(Response response=get(endpoint,prefs.getString("etag",""))) {
-                if(response.code()==403||response.code()==429) {state(State.RATE_LIMIT);return;}
+                if(rateLimited(response)) {
+                    long retryAt=rateLimitRetryAt(response,System.currentTimeMillis());
+                    prefs.edit().putLong("rateLimitUntil",retryAt).apply();
+                    state(State.RATE_LIMIT);
+                    showRateLimit(retryAt);
+                    return;
+                }
                 UpdateRelease next;
                 if(response.code()==304&&release!=null)next=release;
                 else {
@@ -89,12 +97,47 @@ final class AppUpdater implements AutoCloseable {
                 boolean same=release!=null&&release.identity().equals(next.identity());release=next;
                 if(!same) {ready=false;prefs.edit().remove("readyAsset").remove("readyCode").apply();}
                 prefs.edit().putString("release",next.json().toString()).putString("etag",response.header("ETag",response.code()==304?prefs.getString("etag",""):"")).putLong("lastCheck",System.currentTimeMillis()).apply();
+                prefs.edit().remove("rateLimitUntil").apply();
                 state(ready?State.READY:next.newer(BuildConfig.VERSION_CODE,BuildConfig.VERSION_NAME)?State.AVAILABLE:State.CURRENT);notifyRelease();
             } catch(Exception error) {state(State.ERROR);}finally {call=null;busy.set(false);changed();if(done!=null)main.post(done);}
         });
     }
-    void notifyRelease() {
+    private static boolean rateLimited(Response response) {
+        if(response.code()==429)return true;
+        if(response.code()!=403)return false;
+        if("0".equals(response.header("X-RateLimit-Remaining"))||response.header("Retry-After")!=null)return true;
+        try {String body=response.peekBody(8192).string().toLowerCase(Locale.ROOT);return body.contains("rate limit")||body.contains("secondary rate");}
+        catch(IOException ignored) {return false;}
+    }
+    private static long rateLimitRetryAt(Response response,long now) {
+        long delay=15*60*1000L;
+        try {String retry=response.header("Retry-After");if(retry!=null)delay=Math.multiplyExact(Long.parseLong(retry.trim()),1000L);}
+        catch(Exception ignored) { }
+        if(response.header("Retry-After")==null)try {String reset=response.header("X-RateLimit-Reset");if(reset!=null)delay=Math.subtractExact(Math.multiplyExact(Long.parseLong(reset.trim()),1000L),now);}
+        catch(Exception ignored) { }
+        return now+Math.max(60*1000L,Math.min(24*60*60*1000L,delay));
+    }
+    private void showRateLimit(long until) {
+        main.post(()-> {
+            if(!app.foreground()||prefs.getLong("rateLimitNoticeUntil",0)==until)return;
+            prefs.edit().putLong("rateLimitNoticeUntil",until).apply();
+            android.widget.Toast.makeText(app,I18n.resource(R.string.updates_rate_limit),android.widget.Toast.LENGTH_LONG).show();
+        });
+    }
+    synchronized void notifyRelease() {
         UpdateRelease current=release;
+        if(current==null||!current.newer(BuildConfig.VERSION_CODE,BuildConfig.VERSION_NAME)||!app.settings.getBoolean("updateNotice",true)||current.identity().equals(prefs.getString("notified","")))return;
+        main.post(()-> {
+            if(current.identity().equals(prefs.getString("notified","")))return;
+            if(app.foreground()) {
+                android.widget.Toast.makeText(app,I18n.resource(R.string.updates_available)+" · Lowfin "+current.tag,android.widget.Toast.LENGTH_LONG).show();
+                prefs.edit().putString("notified",current.identity()).apply();
+                return;
+            }
+            postReleaseNotification(current);
+        });
+    }
+    private void postReleaseNotification(UpdateRelease current) {
         if(current==null||!current.newer(BuildConfig.VERSION_CODE,BuildConfig.VERSION_NAME)||!app.settings.getBoolean("updateNotice",true)||current.identity().equals(prefs.getString("notified","")))return;
         NotificationManager manager=(NotificationManager)app.getSystemService(Context.NOTIFICATION_SERVICE);
         manager.createNotificationChannel(new NotificationChannel(CHANNEL,I18n.resource(R.string.updates_title),NotificationManager.IMPORTANCE_DEFAULT));

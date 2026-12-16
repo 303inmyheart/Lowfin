@@ -12,6 +12,12 @@ final class HomeLatest {
     static String setting(Account account) {return "homeLatest-"+account.scope();}
     static String setting(Account account,String id) {return setting(account)+"-"+id;}
     static String cache(String id) {return "homeLatest-"+id;}
+    static String excludesKey(Account account){return "homeLatestExcludes-"+account.scope();}
+    static void configuration(SharedPreferences prefs,Account account,JSONObject user) {
+        JSONObject configuration=user.optJSONObject("Configuration");if(configuration==null||!configuration.has("LatestItemsExcludes"))return;
+        Set<String> excluded=new HashSet<>();JSONArray ids=Json.array(configuration,"LatestItemsExcludes");for(int i=0;i<ids.length();i++)excluded.add(LibraryOrder.normalize(ids.optString(i)));
+        prefs.edit().putStringSet(excludesKey(account),excluded).apply();
+    }
     static String label(JSONObject library) {return String.format(Locale.ROOT,I18n.resource(R.string.home_latest_row),library.optString("Name"));}
     static List<JSONObject> libraries(List<JSONObject> views) {
         LinkedHashMap<String,JSONObject> result=new LinkedHashMap<>();
@@ -25,7 +31,13 @@ final class HomeLatest {
     static List<JSONObject> selected(SharedPreferences prefs,Account account,List<JSONObject> views) {
         if(!prefs.getBoolean(setting(account),true))return Collections.emptyList();
         List<JSONObject> result=new ArrayList<>();
-        for(JSONObject view:libraries(views))if(prefs.getBoolean(setting(account,view.optString("Id")),true))result.add(view);
+        Set<String> excluded=prefs.getStringSet(excludesKey(account),Collections.emptySet());
+        for(JSONObject view:libraries(views)){
+            String id=view.optString("Id"),normalized=LibraryOrder.normalize(id);if(excluded.contains(normalized))continue;
+            String key=setting(account,id);boolean enabled=prefs.getBoolean(key,true);
+            if(enabled&&!prefs.contains(key))for(Map.Entry<String,?> entry:prefs.getAll().entrySet())if(entry.getKey().startsWith(setting(account)+"-")&&entry.getValue() instanceof Boolean&&LibraryOrder.normalize(entry.getKey().substring(setting(account).length()+1)).equals(normalized)){enabled=(Boolean)entry.getValue();break;}
+            if(enabled)result.add(view);
+        }
         return result;
     }
     static List<JSONObject> load(Api api,Library library,JSONObject view) throws Exception {

@@ -101,9 +101,9 @@ final class CacheChanges implements AutoCloseable {
     static boolean needsBaseline(Library library) { return library.state("lastSync").isEmpty()||!library.hasItems()&&!"1".equals(library.state("cacheDeletionVersion")); }
     private void collectRemoved() throws Exception {
         java.util.List<JSONObject> removed=library.pruning.garbage(app.playing?16:32);if(!current())return;if(removed.isEmpty()){refreshPrunedChannels();return;}
-        if(images==null||app.syncing)return;images.removeCached(removed);if(!current()||app.syncing)return;
+        if(images==null||app.syncing)return;java.util.List<JSONObject> unused=new java.util.ArrayList<>();for(JSONObject item:removed)if(!library.sharedRetained(item.optString("Id")))unused.add(item);images.removeCached(unused);if(!current()||app.syncing)return;
         WatchLater later=new WatchLater(app,companion.api.account);
-        for(JSONObject item:removed){later.set(item,false);library.pruning.collected(item.optString("Id"));}
+        for(JSONObject item:removed){library.forgetSharedIfUnused(item.optString("Id"));later.set(item,false);library.pruning.collected(item.optString("Id"));}
         JSONArray ids=new JSONArray();for(JSONObject item:removed)ids.put(item.optString("Id"));
         java.util.function.Consumer<JSONObject> listener=app.cacheListener;if(listener!=null&&current())listener.accept(Json.obj("removed",ids,"changes",new JSONArray(),"cacheScope",companion.api.account.scope()));
         library.state("cacheDeletionChannelsDirty","true");refreshPrunedChannels();

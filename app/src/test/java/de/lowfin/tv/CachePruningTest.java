@@ -134,4 +134,16 @@ public class CachePruningTest {
         }finally{changes.close();images.close();}
     }
 
+    @Test public void artworkChecksDoNotWaitForMetadataWriterAndRespectRemoval() throws Exception {
+        java.util.concurrent.ExecutorService reader=java.util.concurrent.Executors.newSingleThreadExecutor();
+        try{
+            synchronized(library){assertFalse(reader.submit(()->library.pruning.artworkDeleted(KEEP)).get(2,java.util.concurrent.TimeUnit.SECONDS));}
+            android.database.sqlite.SQLiteDatabase db=library.getWritableDatabase();db.beginTransaction();
+            try{library.pruning.remove(db,Collections.singleton(GONE),Long.MAX_VALUE);db.setTransactionSuccessful();}finally{db.endTransaction();}
+            assertTrue(reader.submit(()->library.pruning.artworkDeleted(GONE)).get(2,java.util.concurrent.TimeUnit.SECONDS));
+            assertFalse(library.pruning.artworkDeleted(KEEP));
+            library.clearAndRetirePrecache();assertTrue(library.pruning.artworkDeleted(KEEP));
+        }finally{reader.shutdownNow();}
+    }
+
 }

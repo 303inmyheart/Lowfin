@@ -8,7 +8,34 @@ import java.util.*;
 
 final class Library extends SQLiteOpenHelper {
     volatile boolean companionAvailable;
-    private boolean cacheRetired;
+    private SharedMetadata shared;
+    private String sharedUser;
+    private Context sharedContext;
+    private Account sharedAccount;
+    void releaseShared(String id){if(shared!=null)shared.release(id,sharedUser);}
+    void forgetSharedIfUnused(String id){if(shared!=null&&!sharedRetained(id))shared.forgetUnused(id);}
+    boolean sharedRetained(String id){
+        if(shared==null)return false;if(shared.retained(id))return true;
+        // Accounts not yet opened since the upgrade still own their old cache.
+        for(Account account:Account.saved(sharedContext)){
+            if(!account.serverScope().equals(sharedAccount.serverScope())||account.scope().equals(sharedUser))continue;
+            java.io.File file=sharedContext.getDatabasePath("library-"+account.scope()+".db");if(!file.isFile())continue;
+            try(SQLiteDatabase db=SQLiteDatabase.openDatabase(file.getPath(),null,SQLiteDatabase.OPEN_READONLY);Cursor row=db.rawQuery("SELECT 1 FROM items WHERE id=? LIMIT 1",new String[]{id})){if(row.moveToFirst())return true;}
+            catch(SQLiteException unavailable){return true;} // Uncertain ownership must preserve artwork.
+        }return false;
+    }
+    Library(Context context,Account account) { this(context,account.scope());shared=SharedMetadata.open(context,account.serverScope());sharedUser=account.scope();sharedContext=context.getApplicationContext();sharedAccount=account; }
+    private JSONObject hydrate(JSONObject item) { return shared==null?item:shared.hydrate(item); }
+    synchronized boolean migrateSharedMetadata() {
+        if(shared==null||cacheRetired||"true".equals(state("sharedMetadataMigrated")))return false;
+        String after=state("sharedMetadataAfter");List<JSONObject> batch=new ArrayList<>();
+        try(Cursor rows=getReadableDatabase().rawQuery("SELECT json FROM items WHERE id>? ORDER BY id LIMIT 64",new String[]{after})){while(rows.moveToNext())try{batch.add(new JSONObject(rows.getString(0)));}catch(JSONException error){throw new IllegalStateException(error);}}
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();try{
+            shared.transaction(()->{for(JSONObject item:batch){shared.put(item,true);shared.retain(item.optString("Id"),sharedUser);ContentValues value=new ContentValues();value.put("json",SharedMetadata.local(item).toString());db.update("items",value,"id=?",new String[]{item.optString("Id")});state("sharedMetadataAfter",item.optString("Id"));}});
+            if(batch.isEmpty())state("sharedMetadataMigrated","true");db.setTransactionSuccessful();
+        }finally{db.endTransaction();}return !batch.isEmpty();
+    }
+    private volatile boolean cacheRetired;
     // SQLiteDatabase owns the WAL connection pool. Re-entering SQLiteOpenHelper
     // for an already opened handle would acquire this helper's monitor, which
     // our batch writers also hold while comparing and persisting many items.
@@ -146,16 +173,19 @@ final class Library extends SQLiteOpenHelper {
     synchronized void put(JSONArray items,long stamp,String library) { if(cacheRetired) return;
         SQLiteDatabase db=getWritableDatabase(); db.beginTransaction();
         try {
+            Runnable writes=()->{
             // Bound retained old JSON while avoiding one cursor/window per item.
             for(int start=0;start<items.length();start+=64) {
                 int end=Math.min(start+64,items.length());Set<String> ids=new LinkedHashSet<>();
                 for(int i=start;i<end;i++) {JSONObject item=items.optJSONObject(i);if(item!=null&&!item.optString("Id").isEmpty())ids.add(item.optString("Id"));}
                 Map<String,String> previous=new HashMap<>();
                 if(!ids.isEmpty())try(Cursor rows=db.rawQuery("SELECT id,json FROM items WHERE id IN ("+String.join(",",Collections.nCopies(ids.size(),"?"))+")",ids.toArray(new String[0]))) {while(rows.moveToNext())previous.put(rows.getString(0),rows.getString(1));}
+                if(shared!=null&&!previous.isEmpty())try{List<JSONObject> localRows=new ArrayList<>();for(String json:previous.values())localRows.add(new JSONObject(json));for(JSONObject hydrated:shared.hydrateAll(localRows))previous.put(hydrated.optString("Id"),hydrated.toString());}catch(JSONException invalid){throw new IllegalStateException(invalid);}
                 Set<String> touched=new LinkedHashSet<>();
                 for(int i=start;i<end;i++) {JSONObject item=items.optJSONObject(i);if(item==null||item.optString("Id").isEmpty())continue;String id=item.optString("Id");previous.put(id,putData(db,item,stamp,previous.get(id),touched));}
                 if(!touched.isEmpty()){Object[] values=new Object[touched.size()+1];values[0]=stamp;int index=1;for(String id:touched)values[index++]=id;db.execSQL("UPDATE items SET stamp=? WHERE id IN ("+String.join(",",Collections.nCopies(touched.size(),"?"))+")",values);}
             }
+            };if(shared==null)writes.run();else shared.transaction(writes);
             if(library!=null) link(db,library,items,stamp);
             db.setTransactionSuccessful();
         }
@@ -170,7 +200,7 @@ final class Library extends SQLiteOpenHelper {
     private void put(SQLiteDatabase db,JSONObject j,long stamp) {
         if(cacheRetired) return;
         if(j.optString("Id").isEmpty()) return;
-        String previous=null;try(Cursor row=db.rawQuery("SELECT json FROM items WHERE id=?",new String[]{j.optString("Id")})) {if(row.moveToFirst())previous=row.getString(0);}
+        String previous=null;try(Cursor row=db.rawQuery("SELECT json FROM items WHERE id=?",new String[]{j.optString("Id")})) {if(row.moveToFirst())previous=hydrate(new JSONObject(row.getString(0))).toString();}catch(JSONException invalid){throw new IllegalStateException(invalid);}
         putData(db,j,stamp,previous);
     }
     private String putData(SQLiteDatabase db,JSONObject j,long stamp,String previous) {
@@ -178,6 +208,7 @@ final class Library extends SQLiteOpenHelper {
     }
     private String putData(SQLiteDatabase db,JSONObject j,long stamp,String previous,Set<String> touched) {
         if(pruning.deleted(j.optString("Id")))return previous;
+        if(shared!=null){shared.put(j,false);shared.retain(j.optString("Id"),sharedUser);if(previous==null)j=shared.hydrate(j);}
         boolean genresChanged=true;
         // Short list DTOs must not discard detail metadata already cached.
         try {
@@ -200,7 +231,7 @@ final class Library extends SQLiteOpenHelper {
         v.put("series",j.optString("SeriesId")); v.put("name",j.optString("SortName",j.optString("Name")));
         v.put("season",j.optInt("ParentIndexNumber",j.optInt("IndexNumber"))); v.put("episode",j.optInt("IndexNumber"));
         v.put("position",u.optLong("PlaybackPositionTicks")); v.put("played",u.optBoolean("Played")?1:0);
-        String json=j.toString();v.put("favorite",u.optBoolean("IsFavorite")?1:0); v.put("json",json); v.put("stamp",stamp);
+        String json=j.toString();v.put("favorite",u.optBoolean("IsFavorite")?1:0); v.put("json",shared==null?json:SharedMetadata.local(j).toString()); v.put("stamp",stamp);
         db.insertWithOnConflict("items",null,v,SQLiteDatabase.CONFLICT_REPLACE); if(genresChanged) indexGenres(db,j);
         return json;
     }
@@ -214,7 +245,7 @@ final class Library extends SQLiteOpenHelper {
         try(Cursor c=getReadableDatabase().query(table,columns,where,args,null,null,order,offset+","+limit)) {
             while(c.moveToNext()) { try { JSONObject item=new JSONObject(c.getString(0)); if(join&&!c.isNull(1)) item=CompanionPolicy.decorate(item,new JSONObject(c.getString(1))); result.add(item); } catch(JSONException ignored) {} }
         }
-        return result;
+        return shared==null?result:shared.hydrateAll(result);
     }
     JSONObject item(String id) { List<JSONObject> r=query("id=?",new String[]{id},"name",1,0); return r.isEmpty()?null:r.get(0); }
     /** Refresh a bounded snapshot in SQL batches, preserving order, duplicates and missing entries. */
@@ -307,6 +338,7 @@ final class Library extends SQLiteOpenHelper {
     synchronized void clearAndRetirePrecache() {
         SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
         try {
+            if(shared!=null)try(Cursor ids=db.rawQuery("SELECT id FROM items",null)){while(ids.moveToNext())releaseShared(ids.getString(0));}
             db.delete("cache_removed",null,null);db.delete("items",null,null);db.delete("genres",null,null);db.delete("members",null,null);db.delete("cache_artwork",null,null);
             db.execSQL("DELETE FROM state WHERE key NOT LIKE 'ratings-%' AND key NOT LIKE 'companion-ratings-%'");
             db.setTransactionSuccessful();

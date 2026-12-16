@@ -49,6 +49,7 @@ public class HomeLayoutTest {
         for(int i=1;i<keys.size();i++) HomeLayout.move(prefs,a,keys,"libraries",-1);
         int[] target={-1};HomeAdapter adapter=new HomeAdapter(null,genres,(j,r)->{},r->{},(j,r)->{},r->target[0]=r);adapter.configure(prefs,a,genres,true);
         int library=adapter.logical(0);assertTrue(adapter.libraries(library));assertFalse(adapter.feature(library));assertEquals(library,adapter.firstRow());
+        adapter.update(0,Arrays.asList(Json.obj("Id","resume")));
         adapter.moveRow(library,1);assertEquals(0,target[0]);adapter.moveRow(0,-1);assertEquals(library,target[0]);
         adapter.update(0,Arrays.asList(Json.obj("Id","resume")));assertEquals("resume",adapter.rows.get(0).get(0).optString("Id"));assertEquals(1,adapter.position(0));
         adapter.libraries(Arrays.asList(Json.obj("Id","movies","CollectionType","movies"),Json.obj("Id","tv","CollectionType","livetv")));

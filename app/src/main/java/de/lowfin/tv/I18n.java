@@ -7,6 +7,12 @@ final class I18n {
     private static Context app; private static Resources localized; private static String active;
     private static final Map<String,Integer> IDS=new HashMap<>();
     static {
+        IDS.put("Konten auf diesem Gerät",R.string.account_switch_title);
+        IDS.put("Aktiv",R.string.account_switch_active);
+        IDS.put("Weiteres Konto anmelden …",R.string.account_add);
+        IDS.put("Zurück zum aktuellen Konto",R.string.account_return);
+        IDS.put("Sitzung konnte nicht sicher geladen werden.",R.string.account_switch_error);
+        IDS.put("Gespeichertes Konto verwenden",R.string.account_saved_use);
         IDS.put("Weiche Scrollanimationen",R.string.scroll_animations);
         IDS.put("HDR-Wiedergabe",R.string.hdr_playback);
         IDS.put("Senderliste aktualisiert · bisheriger Cover-Prüfstand veraltet",R.string.cache_channels_reconciled);

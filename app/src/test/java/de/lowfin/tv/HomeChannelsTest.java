@@ -25,6 +25,8 @@ public class HomeChannelsTest {
     @Before public void setup() {
         RuntimeEnvironment.getApplication().getSharedPreferences("settings",0).edit().putString("language","de").commit(); I18n.init(RuntimeEnvironment.getApplication());
         app=(LowfinApp)RuntimeEnvironment.getApplication();
+        // These assertions count launcher traffic, independently of account-setting synchronization.
+        app.playbackSpeedSync=null;
         provider=new FakeTvProvider(); ProviderInfo info=new ProviderInfo(); info.authority=TvContractCompat.AUTHORITY; info.name=FakeTvProvider.class.getName(); info.packageName="com.android.providers.tv";
         provider.attachInfo(app,info); ShadowContentResolver.registerProviderInternal(info.authority,provider); shadowOf(app.getPackageManager()).addOrUpdateProvider(info);
         account=new Account("https://unit.example","user","secret-token","Demo User","device"); app.setAccount(account);
