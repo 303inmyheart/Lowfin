@@ -76,7 +76,27 @@ final class LocalPlayback {
         };
     }
     static DefaultRenderersFactory renderers(Context context,boolean stereo,LoudnessAudioProcessor leveler) {
+        return renderers(context,stereo,leveler,null);
+    }
+    private static boolean videoExtensionsPresent() {
+        for(String name:new String[]{"androidx.media3.decoder.vp9.LibvpxVideoRenderer","androidx.media3.decoder.av1.Libgav1VideoRenderer","androidx.media3.decoder.ffmpeg.ExperimentalFfmpegVideoRenderer"})
+            try {Class.forName(name,false,LocalPlayback.class.getClassLoader());return true;}
+            catch(ClassNotFoundException absent){/* Preserve upstream extension selection if any video extension is installed. */}
+            catch(LinkageError unavailable){return true;}
+        return false;
+    }
+    static DefaultRenderersFactory renderers(Context context,boolean stereo,LoudnessAudioProcessor leveler,DecoderInputReserve.State reserve) {
         return new DefaultRenderersFactory(context) {
+            @Override protected void buildVideoRenderers(Context c,int extensions,androidx.media3.exoplayer.mediacodec.MediaCodecSelector selector,boolean fallback,
+                android.os.Handler handler,androidx.media3.exoplayer.video.VideoRendererEventListener listener,long joining,ArrayList<androidx.media3.exoplayer.Renderer> out) {
+                if(reserve==null||extensions!=EXTENSION_RENDERER_MODE_OFF&&videoExtensionsPresent()) {
+                    super.buildVideoRenderers(c,extensions,selector,fallback,handler,listener,joining,out);return;
+                }
+                out.add(new DecoderInputReserve(new androidx.media3.exoplayer.video.MediaCodecVideoRenderer.Builder(c)
+                    .setCodecAdapterFactory(getCodecAdapterFactory()).setMediaCodecSelector(selector).setAllowedJoiningTimeMs(joining)
+                    .setEnableDecoderFallback(fallback).setEventHandler(handler).setEventListener(listener)
+                    .setMaxDroppedFramesToNotify(MAX_DROPPED_VIDEO_FRAME_COUNT_TO_NOTIFY),c,reserve));
+            }
             @Override protected AudioSink buildAudioSink(Context c,boolean floats,boolean params) {
                 if(!stereo&&leveler==null) return super.buildAudioSink(c,floats,params);
                 List<AudioProcessor> processors=new ArrayList<>();

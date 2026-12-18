@@ -12,6 +12,35 @@ import static org.junit.Assert.*;
 @Config(sdk=30)
 @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
 public class PlaybackStartupTraceTest {
+    @Test public void audioReinitializationRecordsActualReuseReasonWithoutFormatMetadataOrDecoderName() {
+        AtomicLong clock=new AtomicLong(100);PlaybackStartupTrace trace=new PlaybackStartupTrace(100,clock::get);
+        androidx.media3.common.Format oldFormat=new androidx.media3.common.Format.Builder().setSampleMimeType(androidx.media3.common.MimeTypes.AUDIO_AAC).setSampleRate(48000).setChannelCount(2).setMaxInputSize(1024).setLabel("private-track").build();
+        androidx.media3.common.Format next=oldFormat.buildUpon().setMaxInputSize(2048).build();
+        androidx.media3.exoplayer.DecoderReuseEvaluation evaluation=new androidx.media3.exoplayer.DecoderReuseEvaluation("private-decoder",oldFormat,next,0,androidx.media3.exoplayer.DecoderReuseEvaluation.DISCARD_REASON_MAX_INPUT_SIZE_EXCEEDED);
+        clock.set(120);trace.audioFormat(next,evaluation);clock.set(160);trace.audioDecoder("c2.android.aac.decoder",23);
+        org.json.JSONObject value=trace.snapshot();assertEquals(64,value.optInt("audioDiscardReasons"));assertEquals(0,value.optInt("audioReuseResult"));assertEquals(1024,value.optInt("oldAudioInputBytes"));assertEquals(2048,value.optInt("audioInputBytes"));assertEquals(48000,value.optInt("audioSampleRate"));assertEquals(2,value.optInt("audioChannels"));assertEquals(0,value.optInt("audioInitializationChanged"));assertEquals(1,value.optInt("audioDecoderType"));assertEquals(23,value.optInt("audioInitMs"));
+        trace.audioFormat(oldFormat,null);trace.audioDecoder("ffmpeg",99);assertEquals(2048,trace.snapshot().optInt("audioInputBytes"));assertEquals(1,trace.snapshot().optInt("audioDecoderType"));assertFalse(value.toString().contains("private"));assertFalse(value.toString().contains("c2.android"));
+    }
+    @Test public void transitionHistoryRetainsOnlyEightRecentNumericTraces() {
+        AtomicLong clock=new AtomicLong(1000);PlaybackStartupTrace.History history=new PlaybackStartupTrace.History();
+        for(int i=0;i<10;i++) {
+            PlaybackStartupTrace trace=new PlaybackStartupTrace(1000,clock::get);trace.transition(800);
+            clock.set(1000+i);trace.mark(PlaybackStartupTrace.Step.METADATA);trace.rendered(1100+i);history.add(trace);
+        }
+        assertEquals(8,history.snapshot().length());
+        assertEquals(2,history.snapshot().optJSONObject(0).optLong("metadataMs"));
+        assertEquals(309,history.snapshot().optJSONObject(7).optLong("fullTransitionMs"));
+        assertEquals(200,history.snapshot().optJSONObject(7).optLong("transitionLeadMs"));
+        PlaybackStartupTrace cold=new PlaybackStartupTrace(1000,clock::get);cold.transition(-1);cold.rendered(1200);
+        assertEquals(-1,cold.snapshot().optLong("fullTransitionMs"));
+    }
+    @Test public void startupTransferTotalsExcludePlaybackAfterFirstFrame() {
+        AtomicLong clock=new AtomicLong(100);PlaybackStartupTrace trace=new PlaybackStartupTrace(100,clock::get);
+        DataSpec spec=new DataSpec.Builder().setUri("https://example.invalid/stream").build();
+        trace.onBytesTransferred(null,spec,false,400);trace.onBytesTransferred(null,spec,true,200);
+        trace.rendered(150);trace.onBytesTransferred(null,spec,false,800);trace.onBytesTransferred(null,spec,true,800);
+        assertEquals(400,trace.snapshot().optLong("startupLocalBytes"));assertEquals(200,trace.snapshot().optLong("startupNetworkBytes"));
+    }
     @Test public void actualRenderingIsDistinguishedFromDelayedUiDelivery() {
         AtomicLong clock=new AtomicLong(1000);PlaybackStartupTrace trace=new PlaybackStartupTrace(1000,clock::get);
         clock.set(1120);trace.mark(PlaybackStartupTrace.Step.TRACKS);clock.set(1600);assertTrue(trace.rendered(1400));

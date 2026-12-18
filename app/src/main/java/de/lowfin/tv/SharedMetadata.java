@@ -22,6 +22,14 @@ final class SharedMetadata extends SQLiteOpenHelper {
         "SeriesLogoImageTag","ParentLogoItemId","ParentLogoImageTag","ParentThumbItemId","ParentThumbImageTag",
         "ParentBackdropItemId","ParentBackdropImageTags","Width","Height","VideoType","Video3DFormat","Container"));
     private SharedMetadata(Context context,String scope){super(context,"metadata-"+scope+".db",null,2);setWriteAheadLoggingEnabled(true);}
+    // Let WAL readers use the open handle without acquiring the batch writer's Java monitor.
+    private volatile SQLiteDatabase openedDatabase;
+    @Override public SQLiteDatabase getReadableDatabase() {
+        SQLiteDatabase db=openedDatabase;if(db!=null&&db.isOpen())return db;
+        db=super.getReadableDatabase();openedDatabase=db;return db;
+    }
+    @Override public SQLiteDatabase getWritableDatabase(){SQLiteDatabase db=super.getWritableDatabase();openedDatabase=db;return db;}
+    @Override public synchronized void close(){openedDatabase=null;super.close();}
     public void onCreate(SQLiteDatabase db){db.execSQL("CREATE TABLE metadata(id TEXT PRIMARY KEY,json TEXT NOT NULL)");refs(db);}
     public void onUpgrade(SQLiteDatabase db,int before,int after){refs(db);}
     private void refs(SQLiteDatabase db){db.execSQL("CREATE TABLE IF NOT EXISTS owners(item TEXT,user TEXT,PRIMARY KEY(item,user))");}
@@ -35,7 +43,7 @@ final class SharedMetadata extends SQLiteOpenHelper {
         while(keys.hasNext()){String key=keys.next();if(!FIELDS.contains(key)&&!key.equals("LowfinCompanion"))try{result.put(key,item.get(key));}catch(JSONException ignored){}}
         return result;
     }
-    synchronized JSONObject get(String id) {
+    JSONObject get(String id) {
         try(Cursor row=getReadableDatabase().rawQuery("SELECT json FROM metadata WHERE id=?",new String[]{id})){
             return row.moveToFirst()?new JSONObject(row.getString(0)):new JSONObject();
         }catch(JSONException invalid){return new JSONObject();}
@@ -48,7 +56,7 @@ final class SharedMetadata extends SQLiteOpenHelper {
         ContentValues values=new ContentValues();values.put("id",id);values.put("json",json);
         getWritableDatabase().insertWithOnConflict("metadata",null,values,SQLiteDatabase.CONFLICT_REPLACE);
     }
-    synchronized List<JSONObject> hydrateAll(List<JSONObject> items) {
+    List<JSONObject> hydrateAll(List<JSONObject> items) {
         Map<String,JSONObject> metadata=new HashMap<>();
         for(int start=0;start<items.size();start+=128){List<JSONObject> batch=items.subList(start,Math.min(start+128,items.size()));String[] ids=new String[batch.size()];for(int i=0;i<ids.length;i++)ids[i]=batch.get(i).optString("Id");
             try(Cursor rows=getReadableDatabase().rawQuery("SELECT id,json FROM metadata WHERE id IN ("+String.join(",",Collections.nCopies(ids.length,"?"))+")",ids)){while(rows.moveToNext())try{metadata.put(rows.getString(0),new JSONObject(rows.getString(1)));}catch(JSONException invalid){throw new IllegalStateException(invalid);}}

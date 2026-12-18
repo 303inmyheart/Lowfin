@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.8.1
+
+- Speed up automatic episode transitions by preparing the next MP4's tracks from the disk cache and preloading its file index within the existing byte limits. Reuse compatible video decoders with bounded input-buffer headroom.
+- Remove metadata database writes from the playback startup's critical path while preserving the order of subsequent progress and watched-state updates.
+- Keep shared metadata reads responsive during background cache writes, and group single-item metadata and ownership updates into one transaction. Preserve account visibility, separate user data and rollback behavior.
+- Extend optional local diagnostics with bounded transition histories, preparation decisions and audio-decoder reuse reasons. Public builds keep diagnostics disabled by default.
+
 ## 1.8
 
 - Add a profile picker with round Jellyfin portraits, remembered encrypted sessions and password-free switching between previously signed-in accounts.

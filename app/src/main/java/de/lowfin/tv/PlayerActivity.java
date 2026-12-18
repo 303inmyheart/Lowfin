@@ -41,8 +41,22 @@ public final class PlayerActivity extends Activity {
     private java.util.concurrent.CompletableFuture<Boolean> seasonRule=java.util.concurrent.CompletableFuture.completedFuture(false);
     private boolean seasonRuleWaiting;
     private EpisodePreloader episodePreloader;
+    private EpisodeSourcePreparation nextPreparedSource,incomingPreparedSource,loadingPreparedSource,activePreparedSource;
+    private AdaptiveLoadControl playbackLoadControl;
+    private String sourcePreparationAttempted="";
+    private String sourcePreparationReason="not-requested",sourcePreparationFailure="";
+    private long sourcePreparationHeap,sourcePreparationRam=-1,sourcePreparationBuffer,sourcePreparationRemaining;
+    private boolean sourcePreparationCandidate;
+    private JSONObject previousSourcePreparation=new JSONObject();
+    private final ArrayDeque<JSONObject> sourcePreparationDecisions=new ArrayDeque<>();
+    private boolean preparedSourceUsed;
+    private EpisodePreloader.Metadata nextEpisodeMetadata;
+    private boolean prefetchedMetadataUsed;
     private VideoCache.ReadStats videoReads;
     private PlaybackStartupTrace startupTrace;
+    private final PlaybackStartupTrace.History startupHistory=new PlaybackStartupTrace.History();
+    private DecoderInputReserve.State decoderInputReserve;
+    private boolean decoderInputReserveDisabled;
     private boolean nextPreloadHandoff,prefetchedStart,nextPlayerHandoff,playerRetained,playerWasReused;
     private String playerProfile;
     private Player.Listener playbackListener;
@@ -202,6 +216,13 @@ public final class PlayerActivity extends Activity {
     }
     private void load(long position,boolean keepSelections) { load(position,keepSelections,true); }
     private void load(long position,boolean keepSelections,boolean revealControls) {
+        EpisodeSourcePreparation previous=incomingPreparedSource!=null?incomingPreparedSource:nextPreparedSource;
+        previousSourcePreparation=Json.obj("decision",sourcePreparationDecision(),"decisions",new JSONArray(new ArrayList<>(sourcePreparationDecisions)),"state",previous==null?new JSONObject():previous.status());
+        sourcePreparationDecisions.clear();
+        sourcePreparationReason="not-requested";sourcePreparationFailure="";sourcePreparationRam=-1;
+        sourcePreparationHeap=sourcePreparationBuffer=sourcePreparationRemaining=0;sourcePreparationCandidate=false;
+        if(loadingPreparedSource!=null)loadingPreparedSource.close();loadingPreparedSource=incomingPreparedSource;incomingPreparedSource=null;
+        cancelNextSource();retireActiveSource();sourcePreparationAttempted="";preparedSourceUsed=false;
         seasonRuleWaiting=false;seasonRule=java.util.concurrent.CompletableFuture.completedFuture(false);
         revealControlsOnStart=revealControls;preparedGeneration=-1;introSeekBegan=-1;introContentBegan=-1;contentTransitionBegan=transitionBegan;
         boolean retain=nextPlayerHandoff;nextPlayerHandoff=false;
@@ -216,7 +237,9 @@ public final class PlayerActivity extends Activity {
         message.setVisibility(View.GONE); loading.begin(prefetchedStart&&!revealControls&&!live); updateChromeTitle(); if(revealControlsOnStart) showChrome(false); else hideChrome();
         loadBegan=SystemClock.elapsedRealtime(); firstFrameLogged=false;
         final PlaybackStartupTrace requestedTrace=app.diagnostics.enabled()?new PlaybackStartupTrace(loadBegan):null;startupTrace=requestedTrace;
+        if(requestedTrace!=null){requestedTrace.transition(contentTransitionBegan);startupHistory.add(requestedTrace);}
         final String id=item.optString("Id"); final boolean isLive=live;
+        final EpisodePreloader.Metadata metadataHint=nextEpisodeMetadata;nextEpisodeMetadata=null;prefetchedMetadataUsed=false;
         final boolean restart=explicitRestart,keepPosition=keepSelections||restoredPosition; explicitRestart=false; restoredPosition=false;
         final String requestedSource=sourceId; final int requestedAudio=audio,requestedSubtitle=subtitle; final boolean force=forceHls;
         final boolean parallelStart=PlaybackStart.overlap(prefetchedStart,restart,isLive,force,item.optString("Type"));
@@ -236,7 +259,10 @@ public final class PlayerActivity extends Activity {
                 if(g!=generation||released) return;
                 // Companion prepare reads identity only and fetches fresh rules; no prefetched rule/session is reused.
                 if(parallelStart)startup=new PlaybackStart(prepareCompanion(Json.obj("Id",id,"Type","Episode"),0,true,false,isLive,g),0,true);
-                long stage=SystemClock.elapsedRealtime(); JSONObject detailed=api.item(id);
+                long stage=SystemClock.elapsedRealtime();if(requestedTrace!=null)requestedTrace.mark(PlaybackStartupTrace.Step.METADATA_REQUEST);
+                JSONObject detailed=parallelStart&&metadataHint!=null?metadataHint.value(id,TimeUnit.NANOSECONDS.toMillis(System.nanoTime())):null;
+                final boolean usedMetadata=detailed!=null;if(detailed==null)detailed=api.item(id);
+                if(requestedTrace!=null)requestedTrace.mark(PlaybackStartupTrace.Step.METADATA);
                 final SeriesPlayback seriesSettings=new SeriesPlayback(this,api.account,app.companion);
                 final String seriesId="Episode".equals(detailed.optString("Type"))?detailed.optString("SeriesId"):"";
                 final java.util.concurrent.CompletableFuture<Boolean> requestedSeasonRule=seriesId.isEmpty()?java.util.concurrent.CompletableFuture.completedFuture(false):java.util.concurrent.CompletableFuture.supplyAsync(()->seriesSettings.refresh(seriesId),app.io);
@@ -263,7 +289,9 @@ public final class PlayerActivity extends Activity {
                 if(isLive) { LiveStreams.configure(request,force); }
                 android.util.Log.i("LowfinPlayer","Device profile preparation: "+(SystemClock.elapsedRealtime()-stage)+" ms");
                 stage=SystemClock.elapsedRealtime();
+                if(requestedTrace!=null)requestedTrace.mark(PlaybackStartupTrace.Step.NEGOTIATION_REQUEST);
                 negotiated=api.post("/Items/"+id+"/PlaybackInfo",request,"UserId",api.account.user);
+                if(requestedTrace!=null)requestedTrace.mark(PlaybackStartupTrace.Step.NEGOTIATION);
                 android.util.Log.i("LowfinPlayer","Playback negotiation: "+(SystemClock.elapsedRealtime()-stage)+" ms");
                 negotiatedSession=Json.str(negotiated,"PlaySessionId");
                 if(!Json.str(negotiated,"ErrorCode").isEmpty()) throw new IllegalStateException(I18n.text("Wiedergabe nicht möglich: ")+Json.str(negotiated,"ErrorCode"));
@@ -272,6 +300,7 @@ public final class PlayerActivity extends Activity {
                 negotiatedLive=Json.str(chosen,"LiveStreamId");
                 stage=SystemClock.elapsedRealtime();
                 final CompanionApi.Prepared companionPrepared=startup.complete();
+                if(requestedTrace!=null)requestedTrace.mark(PlaybackStartupTrace.Step.COMPANION);
                 final long startPosition=companionPrepared.position;
                 android.util.Log.i("LowfinPlayer","Companion wait after negotiation: "+(SystemClock.elapsedRealtime()-stage)+" ms");
                 if(g!=generation||released){closeNegotiated(negotiatedLive,negotiatedSession);return;}
@@ -295,19 +324,30 @@ public final class PlayerActivity extends Activity {
                 } else throw new IllegalStateException(I18n.text("Kein direkt abspielbarer Stream. Optional ‚Über Server abspielen‘ wählen."));
                 JSONObject full=detailed,src=chosen; String url=stream,playSession=negotiatedSession,liveStream=negotiatedLive,mode=playMethod; boolean useHls=hls;
                 final int selectedAudio=audioIndex,selectedSubtitle=subtitleIndex;
-                library.put(full);
+                if(requestedTrace!=null)requestedTrace.mark(PlaybackStartupTrace.Step.STREAM_URL);
+                final Runnable persistMetadata=PlaybackMetadata.snapshot(library,full,requestedTrace==null?null:()->requestedTrace.mark(PlaybackStartupTrace.Step.LIBRARY_WRITE));
+                if(requestedTrace!=null)requestedTrace.mark(PlaybackStartupTrace.Step.LIBRARY_SNAPSHOT);
                 stage=SystemClock.elapsedRealtime();
                 VideoCache.ReadStats reads=new VideoCache.ReadStats();
                 String revision=!isLive&&!useHls?EpisodePreloadPolicy.revision(id,src):"";
+                if(requestedTrace!=null)requestedTrace.mark(PlaybackStartupTrace.Step.CACHE_KEY);
                 boolean allowCache=true;
                 if(!isLive&&!useHls&&!PlaybackStart.needsEncoderCleanup(isLive,mode,src,liveStream))allowCache=requestedCache.repairLength(api,url,revision,src.optLong("Size"));
                 if(!allowCache)android.util.Log.i("LowfinPlayer","Using uncached stream after unavailable cache-length validation");
+                if(requestedTrace!=null)requestedTrace.mark(PlaybackStartupTrace.Step.CACHE_CHECK);
                 DataSource.Factory rawData=requestedCache.factory(api,isLive,useHls,revision,reads,allowCache);
                 DataSource.Factory data=requestedTrace==null?rawData:requestedTrace.wrap(rawData);
+                final boolean preparedCacheAllowed=allowCache;
+                if(requestedTrace!=null)requestedTrace.mark(PlaybackStartupTrace.Step.DATA_SOURCE);
                 android.util.Log.i("LowfinPlayer","Stream data source ready: "+(SystemClock.elapsedRealtime()-stage)+" ms");
                 runOnUiThread(()-> {
                     if(g!=generation||released) { closeNegotiated(liveStream,playSession); return; }
-                    seasonRule=requestedSeasonRule;videoReads=reads;item=full; source=src; sourceId=src.optString("Id"); sessionId=playSession; liveId=liveStream; method=mode;
+                    // This UI turn orders the startup write before every later stop snapshot.
+                    // A cancelled load never queues stale startup data after its replacement.
+                    app.cacheIo.execute(persistMetadata);
+                    if(requestedTrace!=null)requestedTrace.mark(PlaybackStartupTrace.Step.LIBRARY_QUEUE);
+                    if(!preparedCacheAllowed&&loadingPreparedSource!=null){loadingPreparedSource.close();loadingPreparedSource=null;}
+                    seasonRule=requestedSeasonRule;prefetchedMetadataUsed=usedMetadata;videoReads=reads;item=full; source=src; sourceId=src.optString("Id"); sessionId=playSession; liveId=liveStream; method=mode;
                     companionSession=companionPrepared.session; requestedPosition=startPosition;
                     liveCandidates=liveUrls; liveCandidate=0; audio=selectedAudio; subtitle=selectedSubtitle; prepare(url,useHls,isLive?0:startPosition,g,data); updateChromeTitle();
                     app.channels.engaged(api.account,id);
@@ -315,7 +355,7 @@ public final class PlayerActivity extends Activity {
 
             } catch(Exception e) {
                 closeNegotiated(negotiatedLive,negotiatedSession);
-                runOnUiThread(()-> { if(g==generation&&!released) { loading.stop(); message.setVisibility(View.VISIBLE); if(playerRetained) {view.setPlayer(null);player.release();player=null;playerRetained=false;} message.setText(I18n.text("Stream konnte nicht gestartet werden.\n")+friendly(e)+I18n.text("\nZurück oder ‚Über Server abspielen‘ wählen.")); showChrome(true); } });
+                runOnUiThread(()-> { if(g==generation&&!released) { if(loadingPreparedSource!=null){loadingPreparedSource.close();loadingPreparedSource=null;} loading.stop(); message.setVisibility(View.VISIBLE); if(playerRetained) {view.setPlayer(null);player.release();player=null;playerRetained=false;} message.setText(I18n.text("Stream konnte nicht gestartet werden.\n")+friendly(e)+I18n.text("\nZurück oder ‚Über Server abspielen‘ wählen.")); showChrome(true); } });
             } finally {if(startup!=null)startup.cancelPending();}
         });
     }
@@ -369,7 +409,8 @@ public final class PlayerActivity extends Activity {
     private void prepare(String url,boolean hls,long position,int g,DataSource.Factory data) {
         long prepareBegan=SystemClock.elapsedRealtime(); liveBuffer.reset();denoiseReadySince=0;
         final PlaybackStartupTrace trace=startupTrace;
-        String profile=EpisodePlayerReuse.profile(app.settings,audioNormalizationDisabled);
+        boolean reserve=DecoderInputReserve.eligible(live,hls,item.optString("Type"),method,app.settings.getBoolean("nextEpisodePreload",true),app.settings.getBoolean("nextEpisode",true),decoderInputReserveDisabled);
+        String profile=EpisodePlayerReuse.profile(app.settings,audioNormalizationDisabled)+":"+reserve;
         boolean reused=playerRetained&&player!=null&&EpisodePlayerReuse.compatible(playerProfile,profile,live,hls,method,app.settings.getBoolean("videoDenoise",false));
         playerRetained=false;playerWasReused=reused;
         if(player!=null&&!reused) {detachPlaybackListeners();view.setPlayer(null);player.release();player=null;}
@@ -384,7 +425,11 @@ public final class PlayerActivity extends Activity {
         loudnessMeasurements=new JSONArray();
         if(audioLeveler!=null)audioLeveler.clearMeasurement();
         DefaultMediaSourceFactory mediaSources=new DefaultMediaSourceFactory(data,extractors).setLoadErrorHandlingPolicy(new DefaultLoadErrorHandlingPolicy(6));
-        if(!reused)player=new ExoPlayer.Builder(this,LocalPlayback.renderers(this,audioLevelerStereo,audioLeveler).setExtensionRendererMode(live||audioLeveler!=null?DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON:DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)).setMediaSourceFactory(mediaSources).setLoadControl(new AdaptiveLoadControl(this,live)).build();
+        if(!reused) {
+            decoderInputReserve=reserve?new DecoderInputReserve.State():null;
+            playbackLoadControl=new AdaptiveLoadControl(this,live);
+            player=new ExoPlayer.Builder(this,LocalPlayback.renderers(this,audioLevelerStereo,audioLeveler,decoderInputReserve).setExtensionRendererMode(live||audioLeveler!=null?DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON:DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)).setMediaSourceFactory(mediaSources).setLoadControl(playbackLoadControl).build();
+        }
         playerProfile=profile;
         if(reused) {player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon().clearOverrides().build());player.setRepeatMode(Player.REPEAT_MODE_OFF);player.setShuffleModeEnabled(false);player.setVolume(1f);}
         PlaybackOptions.applySpeed(player,app.settings,app.account,live);
@@ -414,13 +459,13 @@ public final class PlayerActivity extends Activity {
                 if(g==generation&&!released&&trace!=null&&trace.rendered(timestamp))android.util.Log.i("LowfinPlayer","Playback startup timing: "+trace.snapshot());
             }
             @Override public void onAudioInputFormatChanged(EventTime time,Format format,androidx.media3.exoplayer.DecoderReuseEvaluation evaluation) {
-                if(g==generation&&!released&&trace!=null)trace.mark(PlaybackStartupTrace.Step.AUDIO_FORMAT);
+                if(g==generation&&!released&&trace!=null)trace.audioFormat(format,evaluation);
             }
             @Override public void onVideoInputFormatChanged(EventTime time,Format format,androidx.media3.exoplayer.DecoderReuseEvaluation evaluation) {
                 if(g==generation&&!released&&trace!=null)trace.videoFormat(format.width,format.height,evaluation==null?-1:evaluation.result,evaluation==null?-1:evaluation.discardReasons);
             }
             @Override public void onAudioDecoderInitialized(EventTime time,String name,long timestamp,long duration) {
-                if(g==generation&&!released&&trace!=null)trace.decoder(false,duration);
+                if(g==generation&&!released&&trace!=null)trace.audioDecoder(name,duration);
             }
             @Override public void onVideoDecoderInitialized(EventTime time,String name,long timestamp,long duration) {
                 if(g==generation&&!released&&trace!=null)trace.decoder(true,duration);
@@ -444,7 +489,7 @@ public final class PlayerActivity extends Activity {
                 if(g==generation&&!released) denoiseReadySince=playWhenReady&&player.getPlaybackState()==Player.STATE_READY?SystemClock.elapsedRealtime():0;
                 if(g==generation&&!released&&started) { report("/Progress",position()); lastReport=SystemClock.elapsedRealtime(); }
             }
-            @Override public void onRenderedFirstFrame() { if(g==generation&&!released&&!firstFrameLogged) { firstFrameLogged=true;loading.firstFrame();app.diagnostics.record(Diagnostics.Event.FIRST_FRAME,SystemClock.elapsedRealtime()-loadBegan,0,0,0); android.util.Log.i("LowfinPlayer","First video frame after "+(SystemClock.elapsedRealtime()-loadBegan)+" ms"); if(transitionBegan>=0) {android.util.Log.i("LowfinPlayer","Full episode transition first frame after "+(SystemClock.elapsedRealtime()-transitionBegan)+" ms");transitionBegan=-1;} } }
+            @Override public void onRenderedFirstFrame() { if(g==generation&&!released&&!firstFrameLogged) { firstFrameLogged=true;retireActiveSource();loading.firstFrame();app.diagnostics.record(Diagnostics.Event.FIRST_FRAME,SystemClock.elapsedRealtime()-loadBegan,0,0,0); android.util.Log.i("LowfinPlayer","First video frame after "+(SystemClock.elapsedRealtime()-loadBegan)+" ms"); if(transitionBegan>=0) {android.util.Log.i("LowfinPlayer","Full episode transition first frame after "+(SystemClock.elapsedRealtime()-transitionBegan)+" ms");transitionBegan=-1;} } }
             @Override public void onTracksChanged(Tracks tracks) {
                 if(g!=generation||released) return;
                 if(trace!=null&&!tracks.getGroups().isEmpty())trace.mark(PlaybackStartupTrace.Step.TRACKS);
@@ -460,7 +505,7 @@ public final class PlayerActivity extends Activity {
                 if(state==Player.STATE_BUFFERING||state==Player.STATE_READY)
                     android.util.Log.i("LowfinPlayer","Playback state="+state+" positionMs="+position()+" bufferedAheadMs="+Math.max(0,player.getBufferedPosition()-position())+" durationMs="+player.getDuration()+" seekable="+player.isCurrentMediaItemSeekable());
                 if(state!=Player.STATE_READY) denoiseReadySince=0;
-                if(state==Player.STATE_BUFFERING) { if(episodePreloader!=null)episodePreloader.stopDownloading();if(live) liveBuffer.begin(SystemClock.elapsedRealtime()); message.setVisibility(View.GONE); loading.buffering(); }
+                if(state==Player.STATE_BUFFERING) { cancelNextSource();if(episodePreloader!=null)episodePreloader.stopDownloading();if(live) liveBuffer.begin(SystemClock.elapsedRealtime()); message.setVisibility(View.GONE); loading.buffering(); }
                 if(state==Player.STATE_READY) {
                     if(trace!=null)trace.mark(PlaybackStartupTrace.Step.READY);
                     denoiseReadySince=player.getPlayWhenReady()?SystemClock.elapsedRealtime():0;
@@ -468,6 +513,7 @@ public final class PlayerActivity extends Activity {
                         setResult(RESULT_OK,new Intent().putExtra("item",item.toString()).putExtra("accountScope",api.account.scope()));
                     liveBuffer.reset();
                     loading.ready(player.getCurrentTracks().isTypeSelected(C.TRACK_TYPE_VIDEO)); message.setVisibility(View.GONE);
+                    if(!player.getCurrentTracks().isTypeSelected(C.TRACK_TYPE_VIDEO))retireActiveSource();
                     if(!started)applyAudioLoudness();
                     if(!started&&revealControlsOnStart) showChrome(false);
                     if(!started) { if(live&&lastReport==0) chrome.resetLiveClock(); started=true; report("",player.getCurrentPosition()); lastReport=SystemClock.elapsedRealtime(); }
@@ -486,6 +532,11 @@ public final class PlayerActivity extends Activity {
                 if(g!=generation||released) return;
                 PlaybackDiagnostics.record(app,error,player,live,method);
                 app.diagnostics.record(Diagnostics.Event.PLAYER_ERROR,error.errorCode,position(),Math.max(0,player.getBufferedPosition()-position()),0);
+                if(DecoderInputReserve.retryStandard(error,decoderInputReserve,decoderInputReserveDisabled)) {
+                    decoderInputReserveDisabled=true;nextPlayerHandoff=false;long resume=Math.max(requestedPosition,position());
+                    android.util.Log.w("LowfinPlayer","Decoder input reserve unavailable; retrying standard capacity");
+                    load(resume,true,revealControlsOnStart);return;
+                }
                 if(playerWasReused&&!live) {
                     playerWasReused=false;long resume=Math.max(requestedPosition,position());
                     android.util.Log.w("LowfinPlayer","Episode player reuse fallback; code="+error.errorCode);
@@ -505,7 +556,18 @@ public final class PlayerActivity extends Activity {
         };
         player.addListener(playbackListener);
         android.util.Log.i("LowfinPlayer","Episode player reused="+reused);
-        EpisodePlayerReuse.replace(player,mediaSources,media.build(),position);
+        androidx.media3.exoplayer.source.MediaSource prepared=null;
+        if(reused&&loadingPreparedSource!=null&&subtitle<0&&!app.settings.getBoolean("defaultSubtitles",false)
+            &&app.settings.getBoolean("nextEpisodePreload",true)&&app.settings.getInt("videoCacheMb",500)>0)
+            prepared=loadingPreparedSource.take(player,api.account.scope(),item.optString("Id"),EpisodePreloadPolicy.revision(item.optString("Id"),source),url,position,trace);
+        if(prepared!=null) {
+            activePreparedSource=loadingPreparedSource;loadingPreparedSource=null;preparedSourceUsed=true;
+            player.setMediaSource(prepared,position);player.prepare();player.setPlayWhenReady(true);
+        }else {
+            if(loadingPreparedSource!=null){loadingPreparedSource.close();loadingPreparedSource=null;}
+            EpisodePlayerReuse.replace(player,mediaSources,media.build(),position);
+        }
+        if(trace!=null)trace.mark(PlaybackStartupTrace.Step.PLAYER_PREPARE);
         preparedGeneration=g;tryOpeningIntro(g);applyReadySegments(g);
         requestAudioLoudness(g);
         handler.removeCallbacks(tick); handler.post(tick);
@@ -689,11 +751,46 @@ public final class PlayerActivity extends Activity {
     }
     private void pollNextPreload(long position) {
         if(episodePreloader==null||!seasonRule.isDone())return;
-        if(!app.settings.getBoolean("nextEpisodePreload",true)||!app.settings.getBoolean("nextEpisode",true)||!"Episode".equals(item.optString("Type"))||!"DirectPlay".equals(method)) {episodePreloader.reset();return;}
+        if(!app.settings.getBoolean("nextEpisodePreload",true)||!app.settings.getBoolean("nextEpisode",true)||!"Episode".equals(item.optString("Type"))||!"DirectPlay".equals(method)) {cancelNextSource();episodePreloader.reset();return;}
         long duration=player.getDuration(),end=EpisodePreloadPolicy.end(duration,segments,app.settings.getBoolean("skipOutro",true));
         int seconds=EpisodePreloadPolicy.seconds(app.settings.getInt("nextEpisodePreloadSeconds",30));
         if(EpisodePreloadPolicy.eligible(position,duration,Math.max(0,player.getBufferedPosition()-position),end,player.isPlaying(),seconds))episodePreloader.start(item,seconds,seasonRule.getNow(false));
+        episodePreloader.refreshMetadata(item.optString("Id"),end-position,player.isPlaying(),Math.max(0,player.getBufferedPosition()-position));
+        long remaining=end-position;
+        if(remaining>5000&&remaining<=20000) {
+            String earlierReason=sourcePreparationReason;
+            Runtime runtime=Runtime.getRuntime();sourcePreparationHeap=runtime.maxMemory()-runtime.totalMemory()+runtime.freeMemory();
+            sourcePreparationRemaining=remaining;sourcePreparationBuffer=Math.max(0,player.getBufferedPosition()-position);
+            EpisodePreloader.Source candidate=episodePreloader.source(item.optString("Id"));
+            sourcePreparationCandidate=candidate!=null;
+            if(!player.isPlaying())sourcePreparationReason="not-playing";
+            else if(nextPreparedSource!=null)sourcePreparationReason="source-created";
+            else if(playbackLoadControl==null)sourcePreparationReason="no-load-control";
+            else if(app.settings.getBoolean("videoDenoise",false))sourcePreparationReason="video-effects-enabled";
+            else if(app.settings.getBoolean("defaultSubtitles",false))sourcePreparationReason="default-subtitles-enabled";
+            else if(sourcePreparationBuffer<10000)sourcePreparationReason="buffer-headroom";
+            else if(sourcePreparationHeap<48L*1024*1024)sourcePreparationReason="heap-headroom";
+            else if(candidate==null)sourcePreparationReason="no-mp4-candidate";
+            else if(candidate.revision.equals(sourcePreparationAttempted))sourcePreparationReason="attempt-unavailable";
+            else {
+                try {
+                    ActivityManager.MemoryInfo memory=new ActivityManager.MemoryInfo();ActivityManager manager=(ActivityManager)getSystemService(ACTIVITY_SERVICE);
+                    if(manager==null)sourcePreparationReason="no-memory-info";
+                    else {
+                        manager.getMemoryInfo(memory);sourcePreparationRam=memory.availMem-memory.threshold;
+                        if(memory.lowMemory)sourcePreparationReason="android-low-memory";
+                        else if(sourcePreparationRam<64L*1024*1024)sourcePreparationReason="system-headroom";
+                        else {sourcePreparationAttempted=candidate.revision;sourcePreparationReason="starting";nextPreparedSource=new EpisodeSourcePreparation(this,player,playbackLoadControl.getAllocator(),app.videoCache,candidate);sourcePreparationReason="source-created";}
+                    }
+                }catch(RuntimeException unavailable){sourcePreparationReason="setup-failed";StringBuilder symbols=new StringBuilder(unavailable.getClass().getSimpleName());StackTraceElement[] frames=unavailable.getStackTrace();for(int i=0;i<Math.min(3,frames.length);i++)symbols.append(" ").append(frames[i].getClassName()).append(".").append(frames[i].getMethodName());sourcePreparationFailure=symbols.toString();}
+            }
+            if(!earlierReason.equals(sourcePreparationReason)&&app.diagnostics.enabled()){if(sourcePreparationDecisions.size()==8)sourcePreparationDecisions.removeFirst();sourcePreparationDecisions.addLast(sourcePreparationDecision());}
+        }
     }
+    private JSONObject sourcePreparationDecision(){return Json.obj("reason",sourcePreparationReason,"failureClass",sourcePreparationFailure,"heapFreeBytes",sourcePreparationHeap,"ramHeadroomBytes",sourcePreparationRam,"bufferedAheadMs",sourcePreparationBuffer,"remainingMs",sourcePreparationRemaining,"candidateAvailable",sourcePreparationCandidate);}
+    private void cancelNextSource(){if(nextPreparedSource!=null){nextPreparedSource.close();nextPreparedSource=null;}}
+    private void cancelSourcePreparation(){cancelNextSource();if(loadingPreparedSource!=null){loadingPreparedSource.close();loadingPreparedSource=null;}if(incomingPreparedSource!=null){incomingPreparedSource.close();incomingPreparedSource=null;}}
+    private void retireActiveSource(){if(activePreparedSource!=null){activePreparedSource.close();activePreparedSource=null;}}
     private void finishEpisode(){finishEpisode(null);}
     private void finishEpisode(JSONObject preparedNext) {
         WatchLater later=new WatchLater(this,api.account);later.completed(item,true,later.snapshot(item.optString("Id")));
@@ -712,10 +809,14 @@ public final class PlayerActivity extends Activity {
         if(!automatic||transitionBegan<0)transitionBegan=SystemClock.elapsedRealtime();
         final String id=item.optString("Id"),series=item.optString("SeriesId"); int g=generation;final long transitionRequest=transitionBegan;
         JSONObject prefetched=preparedNext!=null?preparedNext:episodePreloader==null?null:episodePreloader.candidate(id);
+        EpisodePreloader.Metadata metadataHint=automatic&&episodePreloader!=null?episodePreloader.metadata(id,prefetched):null;
+        JSONObject refreshed=metadataHint==null||prefetched==null?null:metadataHint.value(prefetched.optString("Id"),TimeUnit.NANOSECONDS.toMillis(System.nanoTime()));
+        if(refreshed!=null)prefetched=refreshed;
         if(episodePreloader!=null)episodePreloader.cancel();
         if(prefetched!=null&&SeriesPlayback.stop(automatic,stopAtSeasonEnd,item,prefetched)) {transitionBegan=-1;finish();return;}
         nextPlayerHandoff=EpisodePlayerReuse.retain(automatic,prefetched!=null,player!=null&&(player.getPlaybackState()==Player.STATE_ENDED||episodeCompletion.terminal()),!live&&"DirectPlay".equals(method),app.settings.getBoolean("videoDenoise",false));
-        if(prefetched!=null) {cleanupSession();item=prefetched;audio=-1;sourceId=null;forceHls=false;explicitRestart=true;nextPreloadHandoff=true;load(0,false,!automatic);return;}
+        if(nextPlayerHandoff){incomingPreparedSource=nextPreparedSource;nextPreparedSource=null;}
+        if(prefetched!=null) {cleanupSession();item=prefetched;audio=-1;sourceId=null;forceHls=false;explicitRestart=true;nextPreloadHandoff=true;nextEpisodeMetadata=metadataHint;load(0,false,!automatic);return;}
         network.execute(()-> { try {
             JSONObject next=library.next(item);
             // Resolve from server so an incompletely cached library cannot skip an episode.
@@ -818,6 +919,7 @@ public final class PlayerActivity extends Activity {
     private void release() {
         if(released) return; released=true; if(loading!=null)loading.close(); generation++; handler.removeCallbacksAndMessages(null);
         if(episodePreloader!=null)episodePreloader.close();
+        cancelNextSource();retireActiveSource();if(incomingPreparedSource!=null)incomingPreparedSource.close();if(loadingPreparedSource!=null)loadingPreparedSource.close();
         if(remotePlayback!=null) {remotePlayback.close();remotePlayback=null;}
         if(serverNotice!=null)serverNotice.close();
         if(noticeDuck!=null)noticeDuck.close();
@@ -829,16 +931,25 @@ public final class PlayerActivity extends Activity {
         app.playing=false; getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         app.reports.execute(()->app.channels.refresh(null));
     }
-    @Override public void onTrimMemory(int level) {super.onTrimMemory(level);if(level!=android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN&&level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW&&episodePreloader!=null)episodePreloader.stopDownloading();}
-    @Override public void onLowMemory() {super.onLowMemory();if(episodePreloader!=null)episodePreloader.stopDownloading();}
+    @Override public void onTrimMemory(int level) {super.onTrimMemory(level);if(level!=android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN&&level>=android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW){cancelSourcePreparation();if(episodePreloader!=null)episodePreloader.stopDownloading();}}
+    @Override public void onLowMemory() {super.onLowMemory();cancelSourcePreparation();if(episodePreloader!=null)episodePreloader.stopDownloading();}
     @Override protected void onDestroy() { release(); super.onDestroy(); }
     @Override public void dump(String prefix,java.io.FileDescriptor fd,java.io.PrintWriter writer,String[] args) {
         if(args!=null&&Arrays.asList(args).contains("--lowfin-preload")) {
             if(app==null||!app.diagnostics.enabled()){writer.println("preloadDiagnosticsEnabled=false");return;}
             writer.println("nextEpisodePreload="+(episodePreloader==null?"{}":episodePreloader.status().toString()));
             writer.println("prefetchedHandoff="+prefetchedStart);
+            writer.println("prefetchedMetadataUsed="+prefetchedMetadataUsed);
+            writer.println("preparedSourceUsed="+preparedSourceUsed);
+            writer.println("nextSourcePreparation="+(nextPreparedSource==null?"{}":nextPreparedSource.status()));
+            writer.println("sourcePreparationDecision="+sourcePreparationDecision());
+            writer.println("sourcePreparationDecisions="+new JSONArray(new ArrayList<>(sourcePreparationDecisions)));
+            writer.println("previousSourcePreparation="+previousSourcePreparation);
             writer.println("episodePlayerReused="+playerWasReused);
+            writer.println("decoderInputReserve="+(decoderInputReserve==null?"{}":decoderInputReserve.snapshot()));
+            writer.println("decoderInputReserveDisabled="+decoderInputReserveDisabled);
             writer.println("playbackStartup="+(startupTrace==null?"{}":startupTrace.snapshot().toString()));
+            writer.println("playbackStartupHistory="+startupHistory.snapshot());
             writer.println("cachedPlaybackBytes="+(videoReads==null?0:videoReads.cachedBytes.get()));return;
         }
         if(args!=null&&Arrays.asList(args).contains("--lowfin-audio")) {

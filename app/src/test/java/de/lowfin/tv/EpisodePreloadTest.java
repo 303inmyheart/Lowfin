@@ -18,10 +18,11 @@ import static org.junit.Assert.*;
 @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
 public class EpisodePreloadTest {
     private MockWebServer server; private VideoCache cache; private Api api; private EpisodePreloader loader;
-    private final byte[] media=new byte[256*1024];
+    private byte[] media=new byte[256*1024];
     private String fixtureSeason="";
-    private volatile boolean badRange,blockMetadata,missingSourceRuntime,slowMedia; private final CountDownLatch metadata=new CountDownLatch(1),release=new CountDownLatch(1);
-    private JSONObject source(){JSONObject value=Json.obj("Id","source","Protocol","File","Size",media.length,"Bitrate",32768,"RunTimeTicks",640000000L,"SupportsDirectPlay",true,"LiveStreamId",JSONObject.NULL);if(missingSourceRuntime)value.remove("RunTimeTicks");return value;}
+    private volatile boolean badRange,blockMetadata,missingSourceRuntime,slowMedia,wrongMetadata,blockItemRefresh;
+    private final CountDownLatch metadata=new CountDownLatch(1),release=new CountDownLatch(1),refreshEntered=new CountDownLatch(1),refreshRelease=new CountDownLatch(1);
+    private JSONObject source(){JSONObject value=Json.obj("Id","source","Container","mp4","Protocol","File","Size",media.length,"Bitrate",32768,"RunTimeTicks",640000000L,"SupportsDirectPlay",true,"LiveStreamId",JSONObject.NULL);if(missingSourceRuntime)value.remove("RunTimeTicks");return value;}
     private JSONObject episode(String id){return Json.obj("Id",id,"SeriesId","series","Type","Episode","IndexNumber",1,"RunTimeTicks",640000000L,"SeasonId",fixtureSeason.isEmpty()?JSONObject.NULL:fixtureSeason);}
     @Before public void setup() throws Exception {
         for(int i=0;i<media.length;i++)media[i]=(byte)(i%251);
@@ -29,7 +30,7 @@ public class EpisodePreloadTest {
             String path=r.getRequestUrl().encodedPath();
             if(path.equals("/Shows/series/Episodes")){metadata.countDown();if(blockMetadata)release.await(5,TimeUnit.SECONDS);return json(Json.obj("Items",new JSONArray().put(episode("first")).put(episode("second"))));}
             if(path.equals("/MediaSegments/second"))return json(Json.obj("Items",new JSONArray().put(Json.obj("Type","Intro","StartTicks",0,"EndTicks",200000000L))));
-            if(path.equals("/Users/user/Items/second"))return json(episode("second"));
+            if(path.equals("/Users/user/Items/second")){if(blockItemRefresh){refreshEntered.countDown();refreshRelease.await(5,TimeUnit.SECONDS);}return json(wrongMetadata?Json.obj("Id","second","SeriesId","other","Type","Episode"):episode("second"));}
             if(path.equals("/Items/second/PlaybackInfo"))return json(Json.obj("ErrorCode",JSONObject.NULL,"MediaSources",new JSONArray().put(source())));
             if(path.equals("/Videos/second/stream")) {
                 String range=r.getHeader("Range");int start=0,end=media.length-1;
@@ -44,8 +45,84 @@ public class EpisodePreloadTest {
         loader=new EpisodePreloader(api,cache,item->new JSONObject(),(state,bytes,elapsed,budget)->{});
     }
     private static MockResponse json(JSONObject value){return new MockResponse().setHeader("Content-Type","application/json").setBody(value.toString());}
-    @After public void teardown() throws Exception {release.countDown();loader.close();cache.close();server.shutdown();}
+    @After public void teardown() throws Exception {release.countDown();refreshRelease.countDown();loader.close();cache.close();server.shutdown();}
     private void waitDone() throws Exception {long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(8);while(loader.status().optBoolean("running")&&System.nanoTime()<until)Thread.sleep(10);assertFalse(loader.status().optBoolean("running"));}
+    @Test public void largeMoovOutsideTheTailIsCachedBeforeTrackPreparationWithoutStartingPlayback() throws Exception {
+        loader.close();cache.close();media=SourcePreparationFixture.largeLateIndex();cache=new VideoCache(RuntimeEnvironment.getApplication(),256L*1024*1024);
+        String revision=EpisodePreloadPolicy.revision("second",source());String url=api.url("/Videos/second/stream","Static",true,"MediaSourceId","source","DeviceId",api.account.device).toString();
+        long[] oldRanges=EpisodePreloadPolicy.ranges(source(),15,cache.preloadBudget());
+        seedRange(revision,url,0,oldRanges[0]);seedRange(revision,url,oldRanges[1],oldRanges[2]);
+        androidx.media3.exoplayer.DefaultLoadControl oldControl=new androidx.media3.exoplayer.DefaultLoadControl();
+        androidx.media3.exoplayer.ExoPlayer oldPlayer=new androidx.media3.exoplayer.ExoPlayer.Builder(RuntimeEnvironment.getApplication()).setLoadControl(oldControl).build();EpisodeSourcePreparation oldPrepared=null;
+        int seeded=server.getRequestCount();
+        try {
+            oldPrepared=new EpisodeSourcePreparation(RuntimeEnvironment.getApplication(),oldPlayer,oldControl.getAllocator(),cache,new EpisodePreloader.Source("second",revision,url,api));
+            long deadline=System.nanoTime()+TimeUnit.SECONDS.toNanos(6);while(!oldPrepared.status().optBoolean("ready")&&!oldPrepared.status().optBoolean("failed")&&System.nanoTime()<deadline){org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();Thread.sleep(10);}
+            assertTrue(oldPrepared.status().toString(),oldPrepared.status().optBoolean("failed"));assertFalse(oldPrepared.status().optBoolean("ready"));
+            assertEquals("uncached-range",oldPrepared.status().optString("failureReason"));assertEquals(seeded,server.getRequestCount());
+        }finally{if(oldPrepared!=null)oldPrepared.close();oldPlayer.release();}
+        loader=new EpisodePreloader(api,cache,item->new JSONObject(),(state,bytes,elapsed,budget)->{});loader.start("first","series",15);
+        long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(15);while(loader.status().optBoolean("running")&&System.nanoTime()<until)Thread.sleep(10);
+        assertFalse(loader.status().optBoolean("running"));assertNotNull(loader.candidate("first"));assertTrue(loader.status().toString(),loader.status().optBoolean("indexReady"));
+        assertTrue(loader.status().optLong("indexBytes")>EpisodePreloadPolicy.TAIL_BYTES);assertTrue(loader.status().optLong("bytes")<=loader.status().optLong("budget"));
+        int before=server.getRequestCount();androidx.media3.exoplayer.DefaultLoadControl control=new androidx.media3.exoplayer.DefaultLoadControl();
+        androidx.media3.exoplayer.ExoPlayer player=new androidx.media3.exoplayer.ExoPlayer.Builder(RuntimeEnvironment.getApplication()).setLoadControl(control).build();EpisodeSourcePreparation prepared=null;
+        try {
+            prepared=new EpisodeSourcePreparation(RuntimeEnvironment.getApplication(),player,control.getAllocator(),cache,loader.source("first"));
+            until=System.nanoTime()+TimeUnit.SECONDS.toNanos(6);while(!prepared.status().optBoolean("ready")&&!prepared.status().optBoolean("failed")&&System.nanoTime()<until){org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle();Thread.sleep(10);}
+            assertTrue(prepared.status().toString(),prepared.status().optBoolean("ready"));assertEquals(before,server.getRequestCount());assertEquals(androidx.media3.common.Player.STATE_IDLE,player.getPlaybackState());
+        }finally{if(prepared!=null)prepared.close();player.release();}
+        for(int i=0;i<before;i++){RecordedRequest request=server.takeRequest();assertFalse(request.getPath().contains("Sessions"));if(request.getPath().contains("/stream"))assertTrue(request.getHeader("Range").matches("bytes=\\d+-\\d+"));}
+    }
+    private void seedRange(String revision,String url,long position,long length) throws Exception {
+        CacheDataSource data=cache.preloadSource(api,revision);DataSpec spec=new DataSpec.Builder().setUri(url).setPosition(position).setLength(length).build();
+        try {data.open(spec);ContentMetadataMutations metadata=new ContentMetadataMutations();ContentMetadataMutations.setContentLength(metadata,media.length);data.getCache().applyContentMetadataMutations(data.getCacheKeyFactory().buildCacheKey(spec),metadata);byte[] buffer=new byte[65536];while(data.read(buffer,0,buffer.length)!=-1){}}
+        finally{data.close();}
+    }
+    @Test public void mp4PreparationRecognizesProbeAliasesAndBlankSourceContainerFallback() {
+        assertTrue(EpisodePreloadPolicy.mp4(Json.obj("Container","mov,mp4,m4a,3gp,3g2,mj2"),new JSONObject()));
+        assertTrue(EpisodePreloadPolicy.mp4(Json.obj("Container"," MP4 "),new JSONObject()));
+        assertTrue(EpisodePreloadPolicy.mp4(Json.obj("Container",""),Json.obj("Container","mp4")));
+        assertTrue(EpisodePreloadPolicy.mp4(Json.obj("Container",JSONObject.NULL),Json.obj("Container","mp4")));
+        assertFalse(EpisodePreloadPolicy.mp4(Json.obj("Container",JSONObject.NULL),Json.obj("Container",JSONObject.NULL)));
+        assertFalse(EpisodePreloadPolicy.mp4(Json.obj("Container","mkv"),Json.obj("Container","mp4")));
+        assertFalse(EpisodePreloadPolicy.mp4(new JSONObject(),new JSONObject()));
+    }
+    @Test public void sourcePreparationDescriptorIsScopedToTheCompletedCurrentPreload() throws Exception {
+        assertNull(loader.source("first"));loader.start("first","series",15);waitDone();EpisodePreloader.Source next=loader.source("first");assertNotNull(next);
+        assertEquals("second",next.item);assertEquals(EpisodePreloadPolicy.revision("second",source()),next.revision);assertSame(api,next.api);
+        assertNull(loader.source("other"));loader.cancel();assertNull(loader.source("first"));
+    }
+    @Test public void metadataHintExpiresAndCannotBeReusedForAnotherItemOrMutatedByItsCaller() throws Exception {
+        JSONObject original=episode("second");EpisodePreloader.Metadata hint=new EpisodePreloader.Metadata(original,100);
+        original.put("Id","changed");JSONObject chosen=hint.value("second",5000);assertNotNull(chosen);chosen.put("Id","changed");
+        assertEquals("second",hint.value("second",5000).optString("Id"));assertNull(hint.value("other",5000));
+        assertNull(hint.value("second",99));assertNull(hint.value("second",10101));
+    }
+    @Test public void nearEndMetadataRefreshIsOneReadOnlyRequestAndCapturedBeforeCancellation() throws Exception {
+        loader.start("first","series",15);waitDone();int before=server.getRequestCount();
+        loader.refreshMetadata("first",6000,true,10000);loader.refreshMetadata("first",4000,false,10000);loader.refreshMetadata("first",4000,true,3000);
+        assertEquals(before,server.getRequestCount());
+        loader.refreshMetadata("first",4000,true,10000);
+        long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(5);while(!loader.status().optBoolean("metadataReady")&&System.nanoTime()<until)Thread.sleep(10);
+        assertTrue(loader.status().optBoolean("metadataReady"));assertEquals(before+1,server.getRequestCount());
+        loader.refreshMetadata("first",3000,true,10000);JSONObject candidate=loader.candidate("first");EpisodePreloader.Metadata hint=loader.metadata("first",candidate);
+        assertNotNull(hint);assertNull(loader.metadata("other",candidate));assertNull(loader.metadata("first",episode("other")));
+        loader.cancel();assertNull(loader.metadata("first",candidate));assertNotNull(hint.value("second",TimeUnit.NANOSECONDS.toMillis(System.nanoTime())));
+        for(int i=0;i<before+1;i++){RecordedRequest request=server.takeRequest();assertFalse(request.getPath().contains("Sessions"));if(i==before){assertEquals("GET",request.getMethod());assertTrue(request.getPath().startsWith("/Users/user/Items/second"));}}
+    }
+    @Test public void changedSeriesMetadataCannotReplaceTheChosenEpisode() throws Exception {
+        loader.start("first","series",15);waitDone();int before=server.getRequestCount();wrongMetadata=true;
+        loader.refreshMetadata("first",4000,true,10000);
+        long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(3);while(server.getRequestCount()==before&&System.nanoTime()<until)Thread.sleep(10);
+        assertEquals(before+1,server.getRequestCount());assertNull(loader.metadata("first",loader.candidate("first")));
+        assertEquals("series",loader.candidate("first").optString("SeriesId"));
+    }
+    @Test public void pressureCancelsPendingMetadataWithoutDiscardingTheReadyVideo() throws Exception {
+        loader.start("first","series",15);waitDone();blockItemRefresh=true;loader.refreshMetadata("first",4000,true,10000);
+        assertTrue(refreshEntered.await(3,TimeUnit.SECONDS));loader.stopDownloading();refreshRelease.countDown();
+        assertNotNull(loader.candidate("first"));assertFalse(loader.status().optBoolean("metadataReady"));assertNull(loader.metadata("first",loader.candidate("first")));
+    }
     @Test public void policyUsesOutroAndRequiresHealthyCurrentBuffer() throws Exception {
         JSONArray segments=new JSONArray().put(Json.obj("Type","Outro","StartTicks",9000000000L,"EndTicks",10000000000L));
         assertEquals(900000,EpisodePreloadPolicy.end(1000000,segments,true));assertEquals(1000000,EpisodePreloadPolicy.end(1000000,segments,false));

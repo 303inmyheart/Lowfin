@@ -13,6 +13,16 @@ import static org.junit.Assert.*;
 @Config(sdk=30)
 @androidx.annotation.OptIn(markerClass=androidx.media3.common.util.UnstableApi.class)
 public class LocalPlaybackTest {
+    @Test public void reserveUsesOneVideoRendererAndPreservesOrdinaryRendererTypes() {
+        android.content.Context context=org.robolectric.RuntimeEnvironment.getApplication();
+        androidx.media3.exoplayer.Renderer[][] variants=new androidx.media3.exoplayer.Renderer[2][];
+        for(int i=0;i<2;i++) variants[i]=LocalPlayback.renderers(context,true,null,i==0?null:new DecoderInputReserve.State()).createRenderers(
+            new android.os.Handler(android.os.Looper.getMainLooper()),new androidx.media3.exoplayer.video.VideoRendererEventListener(){},
+            new androidx.media3.exoplayer.audio.AudioRendererEventListener(){},cues->{},metadata->{});
+        assertEquals(variants[0].length,variants[1].length);int videos=0;
+        for(int i=0;i<variants[0].length;i++){assertEquals(variants[0][i].getTrackType(),variants[1][i].getTrackType());if(variants[1][i].getTrackType()==C.TRACK_TYPE_VIDEO){videos++;assertTrue(variants[1][i] instanceof DecoderInputReserve);}}
+        assertEquals(1,videos);
+    }
     @Test public void RepeatedNegotiationKeepsFreshRequestValuesAndIdenticalCapabilities() throws Exception {
         org.json.JSONObject first=PlaybackPolicy.request("a",720,4000000,false,false,0,1,-1,null,true);
         org.json.JSONObject second=PlaybackPolicy.request("b",2160,25000000,false,false,120000,3,2,"source",false);

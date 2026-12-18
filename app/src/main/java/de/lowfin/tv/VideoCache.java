@@ -91,6 +91,15 @@ final class VideoCache {
         DataSource.Factory upstream=new OkHttpDataSource.Factory(transport).setDefaultRequestProperties(Collections.singletonMap("Authorization",api.authorization()));
         return new CacheDataSource.Factory().setCache(storage).setUpstreamDataSourceFactory(upstream).setCacheKeyFactory(spec->key(api.account.scope()+":"+revision,spec)).createDataSource();
     }
+    synchronized DataSource.Factory preparedSource(Api api,String revision,EpisodeSourcePreparation.Gate gate) {
+        SimpleCache storage=cache();if(storage==null)throw new IllegalStateException("Video cache disabled");
+        okhttp3.OkHttpClient transport=api.http.newBuilder().callTimeout(0,java.util.concurrent.TimeUnit.MILLISECONDS).readTimeout(30,java.util.concurrent.TimeUnit.SECONDS).build();
+        DataSource.Factory upstream=new OkHttpDataSource.Factory(transport).setDefaultRequestProperties(Collections.singletonMap("Authorization",api.authorization()));
+        CacheDataSource.Factory cached=new CacheDataSource.Factory().setCache(storage)
+            .setUpstreamDataSourceFactory(()->gate.upstream(upstream.createDataSource()))
+            .setCacheKeyFactory(spec->key(api.account.scope()+":"+revision,spec)).setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR);
+        return ()->gate.bounded(cached.createDataSource());
+    }
     static boolean manifest(String uri) { String path=android.net.Uri.parse(uri).getPath(); return path!=null&&path.toLowerCase(Locale.ROOT).endsWith(".m3u8"); }
     static String key(String scope,DataSpec spec) {
         String url=spec.uri.toString();

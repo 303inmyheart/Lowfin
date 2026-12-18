@@ -75,6 +75,21 @@ queue wait, work/persistence and UI delivery. Missing events or overwritten hist
 are not proof that a problem did not occur. No performance improvement is claimed
 solely from adding diagnostics.
 
+### Shared metadata contention
+
+The server-scoped metadata store uses SQLite WAL. Once its database handle is open,
+single-item and batched reads avoid the Java monitor held by metadata writers. Each
+read owns its cursor and decoded JSON; write transactions and synchronization remain
+in place. Concurrent readers see committed data, and account-library membership still
+determines which items may be hydrated. Single-item library writes group their shared
+metadata and ownership updates into one shared-store transaction, as list writes do.
+
+Concurrency tests hold a real shared-store transaction open while single-item and
+account-scoped batch reads finish. They cover commit visibility, rollback, account
+isolation and reopening a closed handle. A control run with the former reader locks
+reproduces the blocked read. Initial database opening can still wait for initialization;
+the optimization does not bypass SQLite's own locking or durability rules.
+
 ### Audio calibration
 
 With local diagnostics enabled, `adb shell dumpsys activity de.lowfin.tv/.PlayerActivity --lowfin-audio` reports whether the PCM leveler has accepted Companion calibration, its baseline gain in dB and the number of processed audio frames. Increasing frame counts demonstrate audio processing; calibration is reported separately from the local fallback, including valid unity-gain measurements. The output contains no media IDs, titles, server addresses or credentials. Public releases keep diagnostics off by default.

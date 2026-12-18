@@ -194,7 +194,11 @@ final class Library extends SQLiteOpenHelper {
     synchronized void putSnapshot(JSONArray items,long stamp) {if(cacheRetired)return;SQLiteDatabase db=getWritableDatabase();db.beginTransaction();try{for(int i=0;i<items.length();i++){JSONObject item=items.optJSONObject(i);if(item!=null)pruning.revive(item);}put(items,stamp);db.setTransactionSuccessful();}finally{db.endTransaction();}}
     synchronized void put(JSONObject item) { if(cacheRetired) return;
         SQLiteDatabase db=getWritableDatabase(); db.beginTransaction();
-        try { put(db,item,System.currentTimeMillis()); db.setTransactionSuccessful(); }
+        try {
+            long stamp=System.currentTimeMillis();Runnable write=()->put(db,item,stamp);
+            if(shared==null)write.run();else shared.transaction(write);
+            db.setTransactionSuccessful();
+        }
         finally { db.endTransaction(); }
     }
     private void put(SQLiteDatabase db,JSONObject j,long stamp) {

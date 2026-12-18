@@ -22,6 +22,8 @@ This path uses only item identity for Companion preparation, reads fresh rules a
 
 Ordinary resume, Live TV, forced server playback and non-preloaded starts retain position-dependent ordering. Diagnostics distinguish total Companion preparation time (including earlier reports) from its remaining wait after negotiation.
 
+A completed preload may refresh the selected episode's item metadata once during the final five seconds before the effective end, provided current playback is healthy and its remaining interval is buffered. The existing worker performs this read-only lookup with a two-second timeout. An automatic restart can use the identity-checked result for at most ten seconds from request start; manual transitions, missing/expired results and failures retain the ordinary item lookup. Actual PlaybackInfo/session negotiation and Companion rule preparation always run at the real start. The short-lived hint is copied before use, never persisted, and does not change resume decisions. Buffering or memory pressure cancels a pending refresh while retaining the completed video preload.
+
 ## Handoff loading feedback and cleanup
 
 Short automatic, preloaded transitions keep the loading bar hidden for up to one second. Repeated buffering/ready callbacks do not extend that deadline. The first video frame cancels the pending reveal; a ready audio-only source completes without waiting for a video frame. A long wait still reveals the bar even if track preparation reported ready before any video appeared. Playback errors cancel the delay and retain immediate error messages. Later rebuffering and ordinary/manual starts retain immediate feedback. Release and new loads remove pending reveals, and the hidden bar does not animate.
@@ -50,6 +52,20 @@ When local diagnostics are enabled, a numeric startup trace records the first da
 
 The trace uses existing Media3 transfer/analytics callbacks, stops observing transfers after the first frame and performs no periodic sampling. It stores no URI, media title, account, item identifier or audio/video samples. Disabled diagnostics leave the data-source factory unwrapped. Later seeks or format changes do not replace the first startup milestones. This instrumentation provides evidence for further optimization; it does not lower buffer thresholds or force decoder retention.
 
+The restricted activity dump also retains the last eight startup traces in memory, including checkpoints after metadata, negotiation, Companion preparation, data-source creation and player preparation. It records local/network bytes before the first frame and the complete transition time from the previous episode. This makes an intermittent slow handoff inspectable after later transitions without enabling continuous logging. The history ends with the player activity and remains hidden when diagnostics are disabled.
+
+Additional checkpoints separate stream-URI construction, library metadata persistence, cache revision generation, cache-length validation and data-source factory creation. These record monotonic numeric timestamps only when diagnostics are enabled, with no change to startup ordering or extra network requests.
+
+Startup metadata is copied on the existing background startup worker. After the UI generation check accepts that startup, its detached snapshot is queued on the existing single cache writer, before any subsequent stop snapshot can be queued by that UI thread. Playback preparation does not wait for SQLite persistence. Superseded startups and failures before acceptance do not enqueue stale snapshots; clearing the cache retains the existing retired-writer fence. Cache-write failures do not prevent playback. The trace distinguishes snapshot creation, queue submission and actual write completion, which may occur after the first frame. Tests cover a blocked writer, subsequent stop/watched state, detached mutable JSON, account isolation and retired caches.
+
+Audio traces retain the actual Media3 reuse result and discard-reason mask, current/previous sample rate, channel count and maximum compressed packet size, and whether initialization data changed. Encoding and decoder family are numeric; labels, initialization bytes and decoder names are not retained. A missing evaluation remains unknown rather than being classified as compatible. These diagnostics do not override the [Media3 1.8.0 compatibility rules](https://github.com/androidx/media/blob/1.8.0/libraries/exoplayer/src/main/java/androidx/media3/exoplayer/mediacodec/MediaCodecInfo.java), including the Opus flush workaround.
+
+## Bounded decoder input reserve
+
+Direct-play episodes with autoplay and next-episode preloading enabled can reserve compressed H.264 input capacity when configuring their sole video decoder. For known dimensions up to Full HD, Lowfin uses Media3's codec-specific input estimate, adding at most 1 MiB per input buffer and never raising the requested size above 2 MiB. Existing larger capacities are preserved. Unknown sizes, secure/DRM formats, other codecs and insufficient heap/system memory retain Media3's original size. The limits concern compressed input buffers, not the decoder's total native memory use.
+
+This changes configuration capacity, not the codec reuse decision: resolution, codec compatibility and all other reuse checks still apply. A larger successor packet can still require a decoder restart. A video decoder initialization failure after actually increasing capacity triggers one retry with standard capacity for the remainder of that player activity. Other error fallbacks are retained. Live TV, HLS, movies and disabled preloading retain the ordinary renderer path; installed video extensions also retain upstream renderer selection. Restricted diagnostics expose baseline/configured bytes and whether the reserve was disabled by a fallback.
+
 ## Local diagnostics
 
 When local diagnostics are enabled, query the existing restricted activity dump with `--lowfin-preload`. It exposes numeric running/ready state, transferred bytes, budget, attempt count, handoff state, player reuse state and actual cached playback bytes. It contains no media titles, account IDs, paths, URLs or credentials. A positive cached-playback-byte counter after transition proves cache reads; the handoff flag alone does not.
@@ -57,6 +73,22 @@ When local diagnostics are enabled, query the existing restricted activity dump 
 Regression tests cover limits, outro timing, insufficient current buffering, authoritative next-episode selection, source isolation, read-only negotiation, bounded range validation, cancellation, disabled caching and complete later playback from partially cached files. Device playback transitions remain subject to owner testing.
 
 The implementation uses the supported [Media3 media-source/playlist APIs](https://developer.android.com/media/media3/exoplayer/playlists). It does not enable decoder prewarming or queue speculative playback sessions.
+
+## Preparing the next MP4's tracks
+
+With a completed local MP4 disk preload, Lowfin can prepare one `PreloadMediaSource` during the final 20–5 seconds before the effective end. It uses the actual player's playback loop, renderer capabilities and allocator, plus a separate track selector. No second player or decoder is created. The target is track selection only, not a duration of extra buffered playback. At least ten seconds of current buffering, 48 MiB of heap headroom and 64 MiB above Android's system threshold are required; video effects and enabled default subtitles retain the ordinary path.
+
+Speculative reads are cache-only and capped at 8 MiB. Preparation has a five-second timeout; a ready source expires after 30 seconds if unused. Missing ranges, pressure, rebuffering, source changes, stopping and leaving the player cancel preparation. A failed or unavailable preparation falls back to disk preloading and normal source creation.
+
+For MP4 files, the disk preload also locates the top-level `moov` index using at most twelve bounded header reads. Declared media payloads are skipped rather than scanned. An index of at most 8 MiB is cached within the existing overall byte and time limits; space for it is reserved from the video head/tail budget. This covers indexes extending beyond the fixed tail range. Unsupported layouts, oversized indexes and unsuccessful reads retain the ordinary fallback. The media extractor and its duration/seeking logic are unchanged. Restricted diagnostics expose index size/readiness and distinguish missing cached ranges from the speculative read limit.
+
+A synthetic large-tail-index regression compares both paths: head/tail alone cannot prepare tracks without a cache miss, while index-aware preloading prepares them without another HTTP request or starting playback.
+
+Fresh PlaybackInfo and Companion preparation still run at the real start. The prepared source is accepted once only if the existing player is retained and account scope, item, source fingerprint and position zero match. Cache-length validation failures and changed playback requirements retain normal source creation. After acceptance, network cache misses use the freshly negotiated playback URI. Speculative ownership is retired only after the actual media period has been bound, leaving that period alive for playback. Existing error recovery retains the one-time full player rebuild.
+
+Restricted diagnostics expose `nextSourcePreparation` with readiness, read bytes and preparation duration, and `preparedSourceUsed` after a successful handoff. Tests cover no speculative HTTP, read limits, identity/revision isolation, cached AAC/Opus files with multiple audio tracks, transfer of track groups and safe release while the actual period remains active.
+
+When diagnostics are enabled, a bounded decision history records why preparation was deferred or attempted, including buffer/heap/system headroom and candidate availability. It survives the next handoff as `previousSourcePreparation`, so skipped preparation remains explainable after the source is cleared. Setup failures include exception type and method symbols only, without exception messages or source paths. MP4-family detection accepts normalized names and comma-separated probe aliases, with a fallback from a blank source container to the item's container.
 
 ## Interrupted preloads and file length
 

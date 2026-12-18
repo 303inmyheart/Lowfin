@@ -8,6 +8,11 @@ import java.security.MessageDigest;
 final class EpisodePreloadPolicy {
     static final long MB=1024L*1024,MAX_BYTES=32*MB,TAIL_BYTES=2*MB;
     static int seconds(int value){return value==15||value==60?value:30;}
+    static boolean mp4(JSONObject source,JSONObject item) {
+        String container=source==null?"":Json.str(source,"Container");if(container.trim().isEmpty()&&item!=null)container=Json.str(item,"Container");
+        for(String name:container.toLowerCase(java.util.Locale.ROOT).split(","))if(name.trim().equals("mp4")||name.trim().equals("mov")||name.trim().equals("m4v"))return true;
+        return false;
+    }
     static long end(long duration,JSONArray segments,boolean skipOutro) {
         long end=duration;
         if(skipOutro)for(int i=0;i<segments.length();i++){JSONObject segment=segments.optJSONObject(i);if(segment==null||!"Outro".equalsIgnoreCase(segment.optString("Type")))continue;long start=segment.optLong("StartTicks")/10000,stop=segment.optLong("EndTicks")/10000;if(start>0&&stop>start&&start<end)end=start;}
