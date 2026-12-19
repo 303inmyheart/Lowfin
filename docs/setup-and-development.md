@@ -89,3 +89,7 @@ The **Create API key file again** button is available in API settings even with 
 Lowfin defaults to **English**, independently of the Android system language. Switch between English and German under Settings → Account and language. UI text, settings, playback actions and import templates are localized; movie/show titles, genres, descriptions and remote server errors retain the language supplied by your Jellyfin server.
 
 New installations ask after sign-in whether to enable library precaching. Until a choice is made, automatic library preloading waits. Existing installations keep their preference; change it under Settings → Library and cache.
+
+## CI dependency downloads
+
+CI enables `-PlowfinMavenCentralMirror=true` to try the [Google-hosted Maven Central mirror](https://docs.cloud.google.com/docs/buildpacks/java#google_cloud_hosted_maven_central_mirror) before Maven Central. This applies to Gradle plugin dependencies, application dependencies and Robolectric's separate runtime downloads. Local builds use the normal repositories unless this flag is supplied. The flag is useful when Maven Central rate-limits a hosted CI runner.

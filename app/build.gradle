@@ -1,6 +1,8 @@
 plugins { id 'com.android.application' }
 def publicRelease = providers.gradleProperty('lowfinPublicRelease').getOrElse('false')
 if (!(publicRelease in ['true', 'false'])) throw new GradleException('lowfinPublicRelease must be true or false')
+def centralMirror = providers.gradleProperty('lowfinMavenCentralMirror').getOrElse('false')
+if (!(centralMirror in ['true', 'false'])) throw new GradleException('lowfinMavenCentralMirror must be true or false')
 def preservedSigningKey = rootProject.file('.tools/signing/debug.keystore')
 android {
     namespace 'de.lowfin.tv'
@@ -15,7 +17,10 @@ android {
         release { signingConfig signingConfigs.debug; minifyEnabled true; shrinkResources true; proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro' }
         optimized { initWith release; signingConfig signingConfigs.debug; matchingFallbacks = ['release'] }
     }
-    testOptions { unitTests.returnDefaultValues = true; unitTests.includeAndroidResources = true; unitTests.all { maxHeapSize = "1536m"; forkEvery = 20; maxParallelForks = 1 } }
+    testOptions { unitTests.returnDefaultValues = true; unitTests.includeAndroidResources = true; unitTests.all {
+        maxHeapSize = "1536m"; forkEvery = 20; maxParallelForks = 1
+        if (centralMirror == 'true') systemProperty 'robolectric.dependency.repo.url', 'https://maven-central.storage-download.googleapis.com/maven2/'
+    } }
 }
 dependencies {
     implementation 'androidx.core:core:1.12.0'
