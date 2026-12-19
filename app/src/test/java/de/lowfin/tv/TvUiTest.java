@@ -623,7 +623,12 @@ public class TvUiTest {
         assertTrue(scopedResume);assertTrue(scopedNext);
     }
     private void awaitContinueCard(int row,int column) throws Exception {
-        await(()-> {HomeAdapter.Shelf shelf=(HomeAdapter.Shelf)recycler().findViewHolderForAdapterPosition(row);if(shelf==null)return false;View card=shelf.list.getLayoutManager().findViewByPosition(column);return card!=null&&card.hasFocus()&&!shelf.list.getLayoutManager().isSmoothScrolling()&&!recycler().getLayoutManager().isSmoothScrolling();});
+        try {await(()-> {HomeAdapter.Shelf shelf=(HomeAdapter.Shelf)recycler().findViewHolderForAdapterPosition(row);if(shelf==null)return false;View card=shelf.list.getLayoutManager().findViewByPosition(column);return card!=null&&card.hasFocus()&&!shelf.list.getLayoutManager().isSmoothScrolling()&&!recycler().getLayoutManager().isSmoothScrolling();});}
+        catch(AssertionError timeout) {
+            HomeAdapter adapter=(HomeAdapter)recycler().getAdapter();StringBuilder state=new StringBuilder("Continue target ").append(row).append(':').append(column).append(" sizes=").append(adapter.rows.get(0).size()).append(',').append(adapter.rows.get(1).size());
+            for(String field:new String[]{"pendingRow","pendingColumn","lastColumn","focusedShelf","navigationRow","selectedColumns"})state.append(' ').append(field).append('=').append((Object)org.robolectric.util.ReflectionHelpers.getField(adapter,field));
+            throw new AssertionError(state.toString(),timeout);
+        }
     }
     @Test public void rapidLibraryContinueNavigationNeverLeaksToHeadersDuringRecyclingOrRefresh() throws Exception {
         app.setAccount(new Account(server.url("/").toString(),"user","token","Demo User","device"));app.library.state("lastSync",""+System.currentTimeMillis());
@@ -631,6 +636,9 @@ public class TvUiTest {
         await(()->findButton(root,"Serien")!=null);findButton(root,"Serien").performClick();findButton(root,"Weiterschauen").performClick();
         await(()->recycler() instanceof ContinueGrid&&((HomeAdapter)recycler().getAdapter()).rows.get(0).size()==1&&((HomeAdapter)recycler().getAdapter()).rows.get(1).size()==1);
         HomeAdapter adapter=(HomeAdapter)recycler().getAdapter();java.util.List<JSONObject> data=new java.util.ArrayList<>();for(int i=0;i<40;i++)data.add(episode("progress-"+i,i+1,6000000000L));adapter.update(0,data);adapter.update(1,new java.util.ArrayList<>(data));layout();adapter.restoreRow(0);awaitContinueCard(0,0);
+        // Either server shelf may arrive first and acquire initial focus. Give both
+        // shelves an explicit known selection before testing rapid movement.
+        adapter.requestRow(1);awaitContinueCard(1,0);adapter.restoreRow(0);awaitContinueCard(0,0);
         Button all=findButton(root,"Alle Serien"),started=findButton(root,"Weiterschauen");java.util.concurrent.atomic.AtomicInteger escaped=new java.util.concurrent.atomic.AtomicInteger();
         root.getViewTreeObserver().addOnGlobalFocusChangeListener((before,after)->{if(after==all||after==started)escaped.incrementAndGet();});
         assertFalse(all.isFocusable());assertFalse(started.isFocusable());
@@ -638,7 +646,7 @@ public class TvUiTest {
         HomeAdapter.Shelf original=(HomeAdapter.Shelf)recycler().findViewHolderForAdapterPosition(0);original.list.clearFocus();recycler().requestFocus();remote(KeyEvent.KEYCODE_DPAD_RIGHT,5);
         java.util.List<JSONObject> fresh=new java.util.ArrayList<>();for(JSONObject item:data){JSONObject copy=new JSONObject(item.toString());copy.put("UserData",Json.obj("PlaybackPositionTicks",7000000000L));fresh.add(copy);}adapter.update(0,fresh);awaitContinueCard(0,30);
         assertEquals(0,escaped.get());assertFalse(all.requestFocus());assertFalse(started.requestFocus());
-        adapter.requestRow(1);awaitContinueCard(1,30);remote(KeyEvent.KEYCODE_DPAD_UP,1);
+        adapter.requestRow(1);awaitContinueCard(1,0);remote(KeyEvent.KEYCODE_DPAD_RIGHT,30);awaitContinueCard(1,30);remote(KeyEvent.KEYCODE_DPAD_UP,1);
         activity.get().dispatchKeyEvent(new KeyEvent(android.os.SystemClock.uptimeMillis(),android.os.SystemClock.uptimeMillis(),KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_DPAD_UP,1));activity.get().dispatchKeyEvent(new KeyEvent(KeyEvent.ACTION_UP,KeyEvent.KEYCODE_DPAD_UP));awaitContinueCard(0,30);assertEquals(0,escaped.get());
         remote(KeyEvent.KEYCODE_DPAD_UP,1);assertTrue(started.hasFocus());remote(KeyEvent.KEYCODE_DPAD_LEFT,1);assertTrue(all.hasFocus());remote(KeyEvent.KEYCODE_DPAD_DOWN,1);awaitContinueCard(0,30);assertFalse(all.isFocusable());assertFalse(started.isFocusable());
         remote(KeyEvent.KEYCODE_DPAD_LEFT,30);awaitContinueCard(0,0);remote(KeyEvent.KEYCODE_DPAD_LEFT,1);assertTrue((Boolean)org.robolectric.util.ReflectionHelpers.getField(activity.get(),"drawerOpen"));remote(KeyEvent.KEYCODE_DPAD_RIGHT,1);assertFalse((Boolean)org.robolectric.util.ReflectionHelpers.getField(activity.get(),"drawerRightKey"));remote(KeyEvent.KEYCODE_DPAD_RIGHT,2);awaitContinueCard(0,2);
